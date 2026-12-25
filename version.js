@@ -3,17 +3,27 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.38.1";
-export const BUILD_CODE = 13801;
+export const APP_VERSION = "1.38.2";
+export const BUILD_CODE = 13802;
 export const BUILD_DATE = "2026-12-25";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.38.2",
+    date: "2026-12-25",
+    title: "BoxButler: экран под размер телефона без лишней прокрутки",
+    changes: [
+      "Онбординг стал компактнее и адаптивнее: поля «ID канала» и «ID темы» в одной строке на широких экранах, кнопки «Сохранить» и «Позже» всегда видны без прокрутки, включая iPhone SE.",
+      "В ландшафте форма настроек раскладывается в две колонки; на iPhone/планшете учитываются safe-area отступы.",
+      "Основной экран занимает ровно видимую высоту (100dvh): салон растягивается на оставшееся место, а страница больше не прокручивается; панели управления по-прежнему помещаются.",
+    ],
+  },
   {
     version: "1.38.1",
     date: "2026-12-25",
     title: "BoxButler: PWA работает офлайн целиком",
     changes: [
-      "Service worker кэширует все локальные модули, иконки, ассеты салона и vendor — 898 файлов; раньше не кэшировались airglow.js, battery.js, bot-log.js и version.js.",
+      "Service worker кэширует все локальные модули, иконки, ассеты салона и vendor — 897 файлов; раньше не кэшировались airglow.js, battery.js, bot-log.js и version.js.",
       "При офлайне отсутствующий скрипт получает 503, а не HTML index.html; навигация по-прежнему открывает офлайн-оболочку.",
       "Опубликована бесплатная HTTPS PWA: https://ded-boro-ded.github.io/boxbutler-pwa/ — без установки IPA, Apple ID и подписи.",
     ],

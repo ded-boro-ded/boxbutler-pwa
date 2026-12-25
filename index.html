@@ -683,7 +683,7 @@
     <section class="about-hero" aria-labelledby="aboutName">
       <p class="about-kicker">Климат автомобиля</p>
       <h2 class="about-name" id="aboutName">BoxButler</h2>
-      <p class="about-version">Версия <b id="aboutVersion">1.38.1</b></p>
+      <p class="about-version">Версия <b id="aboutVersion">1.38.2</b></p>
       <p class="about-note">Управление климатом Dongfeng Box через DF Box Связь и Telegram-релей: салон, экран ГУ, сценарии «Прогрев» и «Снежинка», поездки и зарядки.</p>
     </section>
     <h2 class="section-title">Совместимость</h2>
@@ -829,47 +829,44 @@
 
 <div class="onboarding" id="onboarding" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle" hidden>
   <form class="onboarding-card" id="onboardingForm" novalidate>
-    <h2 id="onboardingTitle">Подключение к машине</h2>
-    <p>BoxButler управляет климатом через Telegram. Данные можно ввести сейчас или позже — в «Настройки → Связь». Визуализация и симулятор доступны сразу; релей после сохранения остаётся выключенным.</p>
+    <div class="onboarding-head">
+      <h2 id="onboardingTitle">Подключение к машине</h2>
+      <p>Введите данные Telegram-релея. Их можно изменить позже в «Настройки → Связь».</p>
+    </div>
 
-    <label class="field">
-      <span>Токен бота BoxButler</span>
-      <input type="password" id="onboardingToken" placeholder="123456789:AA…" autocomplete="off" spellcheck="false">
-      <small class="onboarding-hint">Создайте отдельного бота для BoxButler в @BotFather и скопируйте его токен. Это не бот машины: его токен сюда не нужен.</small>
-    </label>
-
-    <label class="field">
-      <span>ID канала или группы</span>
-      <input type="text" id="onboardingChat" placeholder="-100…" inputmode="numeric" autocomplete="off" spellcheck="false">
-      <small class="onboarding-hint">Отрицательное число вида -100… — чат, куда бот BoxButler отправляет команды.</small>
-    </label>
-
-    <label class="field">
-      <span>ID темы (необязательно)</span>
-      <input type="text" id="onboardingThread" placeholder="42" inputmode="numeric" autocomplete="off" spellcheck="false">
-      <small class="onboarding-hint">Только для группы с темами. Для канала или темы General оставьте пустым.</small>
-    </label>
-
-    <label class="field">
-      <span>Бот машины — username без @</span>
-      <input type="text" id="onboardingBot" placeholder="имя_бота_машины" autocomplete="off" autocapitalize="off" spellcheck="false">
-      <small class="onboarding-hint">Username бота, установленного в машине, без @. Это не бот BoxButler, токен которого вы ввели выше.</small>
-    </label>
+    <div class="onboarding-fields">
+      <label class="field onboarding-token">
+        <span>Токен бота BoxButler</span>
+        <input type="password" id="onboardingToken" placeholder="123456789:AA…" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field onboarding-chat">
+        <span>ID канала или группы</span>
+        <input type="text" id="onboardingChat" placeholder="-100…" inputmode="numeric" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field onboarding-thread">
+        <span>ID темы (если есть)</span>
+        <input type="text" id="onboardingThread" placeholder="42" inputmode="numeric" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field onboarding-bot">
+        <span>Бот машины — username без @</span>
+        <input type="text" id="onboardingBot" placeholder="имя_бота_машины" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+    </div>
 
     <details class="onboarding-help">
       <summary>Где взять данные</summary>
       <ol>
-        <li>Создайте бота BoxButler в @BotFather командой <code>/newbot</code> — это тот, чей токен вы вводите здесь.</li>
-        <li>Добавьте бота BoxButler и бота машины в одну группу или канал. Для группы с темами — в нужную тему.</li>
+        <li>Создайте отдельного бота BoxButler в @BotFather командой <code>/newbot</code> — его токен вводится здесь, а не токен бота машины.</li>
+        <li>Добавьте бота BoxButler и бота машины в одну группу или канал; для группы с темами — в нужную тему.</li>
         <li>У бота машины в @BotFather включите <strong>Bot-to-Bot Communication Mode</strong>.</li>
-        <li>ID группы/канала и темы можно найти позже в «Настройки → Связь → Найти канал/тему».</li>
+        <li>ID группы/канала и темы можно найти позже: «Настройки → Связь → Найти канал/тему».</li>
       </ol>
     </details>
 
-    <p class="form-status" id="onboardingStatus"></p>
+    <p class="form-status onboarding-status" id="onboardingStatus" role="status" aria-live="polite"></p>
     <div class="onboarding-actions">
       <button type="submit" class="wide primary" id="onboardingSave">Сохранить</button>
-      <button type="button" class="wide ghost" id="onboardingLater">Отложить ввод данных</button>
+      <button type="button" class="wide ghost" id="onboardingLater" aria-label="Отложить ввод данных">Позже</button>
     </div>
   </form>
 </div>
