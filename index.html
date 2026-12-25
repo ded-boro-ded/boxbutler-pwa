@@ -1,0 +1,881 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: http:; font-src 'self' data:; connect-src 'self' https: http:; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; frame-src 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1">
+  <meta name="theme-color" content="#f2f2f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e0f13" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="BoxButler">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="format-detection" content="telephone=no">
+  <meta name="description" content="BoxButler — климат автомобиля: салон и управление через Telegram-релей.">
+  <title>BoxButler — климат автомобиля</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+  <script src="vendor/leaflet/leaflet.js"></script>
+  <style>
+    /* BoxButler: только DF Box-функционал. Скрытые элементы оставлены,
+       чтобы старые обработчики не ломали запуск; в интерфейс они не попадают. */
+    .bb-legacy { display: none !important; }
+    #bbCarCard > :not(.row-btns) { display: none !important; }
+    #bbCarCard .row-btns #deviceTestBtn { display: none !important; }
+    #panelCalib, #nextPreheat, #calibOpen, .battery-card, #carPickerSheet { display: none !important; }
+    .car-id { pointer-events: none; }
+    .car-id .chev { display: none !important; }
+
+    /* BoxButler: главное изображение и панели — на всю ширину телефона. */
+    .app { max-width: none; }
+    .quickbar { max-width: none; }
+
+    /* 8 ступеней обдува занимают ту же область, что 5 полос в Butler:
+       сама группа той же ширины, AUTO остаётся справа. */
+    .fan-card .fan-bars { flex: 1 1 auto; gap: 5px; }
+    .fan-card .fan-bars button { flex: 1 1 0; width: auto; min-width: 0; height: 22px; }
+    /* Кнопка AUTO видна всегда, как в Butler: не «уезжает» и не оставляет дыру. */
+    .auto-chip { opacity: 1; }
+    /* Одиночные направления — в верхний ряд (3 кнопки), комбо — ниже
+       (2 кнопки по половине ширины, в сумме на всю ширину панели).
+       Оба ряда одной высоты, панель не обрезается внутри. */
+    .flow-chips { grid-template-columns: repeat(6, 1fr); grid-auto-rows: 1fr; }
+    .flow-chips button { grid-column: span 2; }
+    .flow-chips button[data-flow="face_feet"],
+    .flow-chips button[data-flow="feet_glass"] { grid-column: span 3; }
+    .panel.open { max-height: none !important; overflow: visible !important; }
+    /* Цифры температуры не должны менять ширину и дёргать макет при движении ползунка. */
+    .temp-big, .quick-temp .value, .ctag b { font-variant-numeric: tabular-nums; }
+    .ctag b { display: inline-block; min-width: 3.5ch; text-align: right; }
+  </style>
+</head>
+<body data-theme="auto">
+<svg class="sprite" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z"/><path d="M19.2 13.4a7.4 7.4 0 0 0 .1-2.8l2-1.5-2-3.4-2.3 1a7.4 7.4 0 0 0-2.4-1.4L14.2 3h-4.4l-.4 2.3a7.4 7.4 0 0 0-2.4 1.4l-2.3-1-2 3.4 2 1.5a7.4 7.4 0 0 0-.1 2.8l-2 1.5 2 3.4 2.3-1a7.4 7.4 0 0 0 2.4 1.4l.4 2.3h4.4l.4-2.3a7.4 7.4 0 0 0 2.4-1.4l2.3 1 2-3.4z"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8"/></symbol>
+  <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-3 1-5 3-6 2 1 2 3 1 5-1 1-2 1.5-4 1zM14 12c3 0 5 1 6 3-1 2-3 2-5 1-1-1-1.5-2-1-4zM12 14c0 3-1 5-3 6-2-1-2-3-1-5 1-1 2-1.5 4-1zM10 12c-3 0-5-1-6-3 1-2 3-2 5-1 1 1 1.5 2 1 4z"/></symbol>
+  <symbol id="i-flow" viewBox="0 0 24 24"><path d="M3 7h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 17h8"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c1 3 5 5 5 9a5 5 0 0 1-10 0c0-2 1-4 3-6 0 2 1 3 2 4"/></symbol>
+  <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><path d="M12 6.5l-2-2M12 6.5l2-2M12 17.5l-2 2M12 17.5l2 2M6.5 9l-2.6-.6M6.5 9L6 6.4M17.5 15l2.6.6M17.5 15l.5 2.6M6.5 15l-2.6.6M6.5 15l-.5 2.6M17.5 9l2.6-.6M17.5 9l.5-2.6"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></symbol>
+  <symbol id="i-seat" viewBox="0 0 24 24"><path d="M8 4h7a2 2 0 0 1 2 2v7H8zM6 13h13a2 2 0 0 1 2 2v4H6z"/><path d="M8 4v9"/></symbol>
+  <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 16V9l2-4h12l2 4v7M4 16h16v3H4zM7 12h10"/><circle cx="7.5" cy="18.5" r="1.5"/><circle cx="16.5" cy="18.5" r="1.5"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 4h6l1 3H8zM6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><rect x="4" y="4" width="6.6" height="6.6" rx="2.1"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="2.1"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="2.1"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="2.1"/></symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.6 18H14a3.5 3.5 0 0 0 0-7h-4a3.5 3.5 0 0 1 0-7h5.4"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="7" width="16" height="10" rx="2.5"/><path d="M21 10v4"/><path d="M6.5 10.5v3M9.5 10.5v3M12.5 10.5v3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></symbol>
+  <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12.5" cy="8" r="3.4"/><path d="M6 20c1-4 3.4-6 6.5-6s5.5 2 6.5 6"/><path d="M2.5 6h3M2.5 10h2.5"/></symbol>
+  <symbol id="i-feet" viewBox="0 0 24 24"><rect x="4.5" y="12.5" width="5.4" height="8" rx="2.4"/><rect x="14" y="12.5" width="5.4" height="8" rx="2.4"/><path d="M5 3v4M10 3.5v4M15 3.5v4M20 3v4"/><path d="M5 7l-1.4-1.4M5 7l1.4-1.4M15 7l-1.4-1.4M15 7l1.4-1.4M10 7l-1.4-1.4M10 7l1.4-1.4M20 7l-1.4-1.4M20 7l1.4-1.4"/></symbol>
+  <symbol id="i-glass" viewBox="0 0 24 24"><path d="M5 8.5h14l-2.4 5H7.4z"/><path d="M8 20.5v-4M12 20.5v-5M16 20.5v-4"/><path d="M8 16.5l-1.3 1.3M8 16.5l1.3 1.3"/></symbol>
+  <symbol id="i-facefeet" viewBox="0 0 24 24"><circle cx="12" cy="6" r="3"/><rect x="6.6" y="14" width="4.4" height="6.4" rx="2"/><rect x="13" y="14" width="4.4" height="6.4" rx="2"/><path d="M12 9.6v3.2"/></symbol>
+</svg>
+
+<div class="app" id="app">
+  <header class="topbar">
+    <button class="car-id" id="openSettingsCar" aria-label="BoxButler — Dongfeng Box">
+      <span class="car-badge"><img src="icons/icon-192.png" alt=""></span>
+      <span class="car-titles">
+        <small>BoxButler</small>
+        <strong id="carName">Dongfeng Box</strong>
+      </span>
+      <svg class="ic chev"><use href="#i-chev"/></svg>
+    </button>
+    <div class="top-actions">
+      <button class="pill" id="botPill" aria-label="Статус бота">
+        <span class="dot" id="botDot"></span>
+        <span id="botLabel">Демо</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="main">
+    <section class="cabin-card">
+      <div class="cabin" id="cabin" aria-label="Салон автомобиля">
+        <!-- SVG или фото салона подставляется скриптом -->
+        <button class="hotspot screen-hot" id="screenHot" aria-label="Открыть управление климатом"></button>
+        <div class="air-hint" id="airHint"></div>
+        <div class="cabin-tags">
+          <span class="ctag"><span id="cabinSource">В салоне</span> <b id="cabinTemp">21.4°</b></span>
+          <span class="ctag">Поток: <b id="flowStat">Лицо</b></span>
+        </div>
+      </div>
+
+    </section>
+
+    <section class="controls" aria-label="Управление климатом">
+      <section class="panel" id="panelClimate"><div class="panel-inner">
+      <p class="tiny" id="savedClimateNote" hidden>Климат выключен — ниже сохранённые настройки для следующего включения.</p>
+      <p class="form-status command-receipt" id="commandReceipt" role="status" aria-live="polite" hidden></p>
+      <div class="temp-card">
+        <button class="round" id="tempMinus2" aria-label="Минус 0,5 градуса">−</button>
+        <div class="temp-big"><strong id="targetStat">23.5</strong><span>°C</span></div>
+        <button class="round" id="tempPlus2" aria-label="Плюс 0,5 градуса">+</button>
+        <input type="range" id="tempRange2" min="16" max="30" step="0.5" value="23.5" aria-label="Целевая температура">
+      </div>
+
+      <div class="fan-card">
+        <div class="fan-bars" id="fanBars" role="group" aria-label="Скорость обдува"></div>
+        <button type="button" class="auto-chip" id="fanAutoBtn2" aria-pressed="false">Авто</button>
+      </div>
+
+      <div class="flow-chips" id="flowChips" role="group" aria-label="Направление обдува">
+        <button type="button" data-flow="face"><i>🧑</i><span>Лицо</span></button>
+        <button type="button" data-flow="feet"><i>🦶</i><span>Ноги</span></button>
+        <button type="button" data-flow="glass"><i>🪟</i><span>Стекло</span></button>
+        <button type="button" data-flow="face_feet"><i>🚶</i><span>Лицо+ноги</span></button>
+        <button type="button" data-flow="feet_glass"><i>🪟</i><span>Ноги+стекло</span></button>
+      </div>
+
+      </div></section>
+
+      <section class="panel" id="panelSeat"><div class="panel-inner">
+      <div class="group">
+        <div class="group-head"><h3>Сиденье водителя</h3><span class="muted" id="panelSeatNow">выключено</span></div>
+        <div class="seat-rows">
+          <div class="seat-row">
+            <span class="seat-label"><svg class="ic heat"><use href="#i-flame"/></svg>Подогрев</span>
+            <div class="level-btns" id="panelHeatLevels"></div>
+          </div>
+          <div class="seat-row">
+            <span class="seat-label"><svg class="ic vent"><use href="#i-snow"/></svg>Вентиляция</span>
+            <div class="level-btns" id="panelVentLevels"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="quick-actions">
+        <button type="button" id="quickHeat" aria-pressed="false"><span class="quick-icon" aria-hidden="true">🔥</span><span>Прогрев</span><small>26° · обдув 8 · ноги+стекло<br>A/C выкл · подогрев 2</small></button>
+        <button type="button" id="quickSnow" aria-pressed="false"><span class="quick-icon" aria-hidden="true">❄️</span><span>Снежинка</span><small>16° · в лицо · обдув 8<br>A/C вкл · рециркуляция</small></button>
+      </div>
+
+      <button type="button" class="next-preheat" id="nextPreheat">⏰ Прогрев: нет расписания</button>
+      <button type="button" class="calib-open" id="calibOpen">🎯 Калибровка обдува</button>
+      <section class="battery-card" aria-label="Батареи автомобиля">
+      <div class="bat" id="batLvTile">
+        <div class="bat-top"><svg class="ic"><use href="#i-battery"/></svg><span>АКБ 12 В</span></div>
+        <div class="bat-value"><strong id="batLv">12.52</strong><small>В</small></div>
+        <div class="bat-bar"><i id="batLvBar"></i></div>
+        <span class="bat-state" id="batLvState">норма</span>
+      </div>
+      <div class="bat hv" id="batHvTile">
+        <div class="bat-top">
+          <svg class="ic"><use href="#i-bolt"/></svg><span>ВВ-батарея</span>
+          <em class="bat-src" id="batSource">симулятор</em>
+        </div>
+        <div class="bat-value"><strong id="batHv">74</strong><small>%</small></div>
+        <div class="bat-bar"><i id="batHvBar"></i></div>
+        <span class="bat-state" id="batHvState">31.3 / 42.3 кВт·ч</span>
+      </div>
+    </section>
+      </div></section>
+
+      <section class="panel" id="panelCalib"><div class="panel-inner">
+        <div class="calib-modes" id="calibModes">
+          <button type="button" data-set="head">Лицо</button>
+          <button type="button" data-set="foot">Ноги</button>
+          <button type="button" data-set="foot_and_window">Стекло</button>
+          <button type="button" data-set="head_and_foot">Лицо+ноги</button>
+          <button type="button" data-set="cluster">Приборка</button>
+          <button type="button" data-set="seat">Сиденье</button>
+        </div>
+        <div class="calib-side" id="calibSide"></div>
+        <div class="calib-pad">
+          <button type="button" data-move="up" class="calib-up">↑</button>
+          <div class="calib-mid">
+            <button type="button" data-move="left">←</button>
+            <button type="button" data-move="down">↓</button>
+            <button type="button" data-move="right">→</button>
+          </div>
+        </div>
+        <div class="calib-scale">
+          <button type="button" data-scale="-1">уже</button>
+          <button type="button" data-scale="1">шире</button>
+          <button type="button" id="calibReset">Сброс</button>
+          <button type="button" id="calibResetAll">Сброс всего</button>
+        </div>
+        <div class="calib-value" id="calibValue">X 0.0 · Y 0.0 · S 1.00</div>
+      </div></section>
+
+  </main>
+
+  <footer class="quickbar">
+    <button type="button" class="power" id="powerBtn" aria-label="Питание: включить климат или выключить машину" aria-pressed="false" title="Включить климат / выключить машину">
+      <svg class="ic"><use href="#i-power"/></svg>
+    </button>
+    <div class="quick-center">
+      <button class="qicon" id="climateQuick" aria-label="Климат и обдув">
+        <svg class="ic"><use href="#i-fan"/></svg>
+      </button>
+      <button class="qicon" id="comfortQuick" aria-label="Поток и сиденье">
+        <svg class="ic"><use href="#i-seat"/></svg>
+      </button>
+    </div>
+    <button class="quick-menu" id="btnMenu" aria-label="Об автомобиле" aria-haspopup="true" aria-controls="quickSheet" aria-expanded="false">
+      <span class="quick-menu-tile"><svg class="ic"><use href="#i-menu"/></svg></span>
+    </button>
+    <button class="icon-btn settings-bottom" id="btnSettings" aria-label="Настройки">
+      <svg class="ic"><use href="#i-gear"/></svg>
+    </button>
+  </footer>
+</div>
+
+<div class="backdrop" id="backdrop" hidden></div>
+
+<section class="quick-sheet car-picker" id="carPickerSheet" aria-label="Выбор автомобиля" aria-hidden="true">
+  <header class="quick-head">
+    <strong>Автомобиль</strong>
+    <button class="icon-btn" id="carPickerClose" aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button>
+  </header>
+  <div id="carPickerList" class="car-picker-list"></div>
+</section>
+
+<section class="quick-sheet" id="quickSheet" aria-label="Быстрое управление" aria-hidden="true">
+  <header class="quick-head">
+    <strong id="quickTitle">Температура</strong>
+    <button class="icon-btn" id="quickClose" aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button>
+  </header>
+  <div id="quickBody"></div>
+</section>
+
+<section class="page" id="settingsPage" aria-label="Настройки" aria-hidden="true">
+  <header class="page-head">
+    <button class="icon-btn" id="closeSettings" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+    <h1>Настройки</h1>
+    <span class="spacer"></span>
+  </header>
+  <div class="page-body">
+    <div class="settings-tabs" id="settingsTabs" role="tablist" aria-label="Разделы настроек">
+      <button role="tab" data-tab="main" class="active">Основное</button>
+      <button role="tab" data-tab="telegram" class="bb-legacy">Telegram</button>
+      <button role="tab" data-tab="module">Связь</button>
+      <button role="tab" data-tab="log">Журнал</button>
+      <button role="tab" data-tab="comfort" class="bb-legacy">Комфорт</button>
+      <button role="tab" data-tab="more" class="bb-legacy">Ещё</button>
+    </div>
+
+    <div class="tab-panel active" data-panel="main">
+      <section class="settings-panel settings-panel-app" aria-labelledby="appToolsTitle">
+        <h2 class="section-title" id="appToolsTitle">Приложение</h2>
+        <div class="settings-links">
+          <button type="button" class="settings-link" id="openAlarms">
+            <span class="settings-link-text"><strong>Прогрев к 07:30</strong><small>Будильники DF Box: прибытие, дни недели, в пути</small></span>
+            <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
+          </button>
+          <button type="button" class="settings-link" id="openLinkCheck">
+            <span class="settings-link-text"><strong>Проверка связи</strong><small>Релей, ГУ, прошивка, последние ответы и что сделать</small></span>
+            <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
+          </button>
+          <button type="button" class="settings-link" id="openAbout">
+            <span class="settings-link-text"><strong>О программе</strong><small>Версия BoxButler, совместимость и обновления</small></span>
+            <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-panel" aria-labelledby="guScreenTitle">
+        <div class="settings-section-head">
+          <h2 class="section-title" id="guScreenTitle">Экран ГУ в салоне</h2>
+          <span class="settings-section-note" id="guScreenModeNote">с ГУ</span>
+        </div>
+        <label class="check-row">
+          <input type="checkbox" id="guScreenAutoToggle">
+          <span>Подтягивать актуальный экран с ГУ при запуске</span>
+        </label>
+        <p class="tiny">Включено: BoxButler запрашивает снимок текущего экрана при запуске и возврате. Выключено: показывается встроенный стандартный экран, запросы <code>/screen</code> не отправляются.</p>
+      </section>
+
+      <section class="theme-picker" aria-labelledby="appearanceTitle">
+        <div class="settings-section-head">
+          <h2 class="section-title" id="appearanceTitle">Оформление</h2>
+          <span class="settings-section-note">Тема интерфейса</span>
+        </div>
+        <div class="theme-tiles" id="themeSeg" role="group" aria-label="Тема">
+          <button type="button" data-theme-value="auto">
+            <span class="theme-preview theme-preview-auto" aria-hidden="true"></span>
+            <span class="theme-tile-name">Авто</span>
+          </button>
+          <button type="button" data-theme-value="light">
+            <span class="theme-preview theme-preview-light" aria-hidden="true"></span>
+            <span class="theme-tile-name">Светлая</span>
+          </button>
+          <button type="button" data-theme-value="dark">
+            <span class="theme-preview theme-preview-dark" aria-hidden="true"></span>
+            <span class="theme-tile-name">Тёмная</span>
+          </button>
+        </div>
+      </section>
+
+      <section class="settings-panel" aria-labelledby="autoOffTitle">
+        <h2 class="section-title" id="autoOffTitle">Автоотключение</h2>
+        <div class="range-block">
+          <div class="range-top"><strong id="autoOffValue">30 мин</strong><span class="tiny" id="autoOffZeroHint">0 — выключено</span></div>
+          <input type="range" id="autoOffRange" min="0" max="60" step="1" value="30" aria-label="Автоотключение, минут">
+        </div>
+        <p class="tiny" id="autoOffHint">Страховка: климат выключится сам через выбранное время после включения. Шаг — 1 минута, максимум 60.</p>
+      </section>
+
+      <section class="settings-panel" aria-labelledby="chargeCostTitle">
+        <h2 class="section-title" id="chargeCostTitle">Стоимость зарядки</h2>
+        <label class="check-row">
+          <input type="checkbox" id="chargeCostEnabled">
+          <span>Показывать сумму за зарядку</span>
+        </label>
+        <div id="chargeCostField" hidden>
+          <div class="charge-tariff-head">
+            <span class="charge-tariff-heading">Тарифы</span>
+            <span class="charge-tariff-note">первый в списке — для новых зарядок</span>
+          </div>
+          <div class="charge-tariff-list" id="chargeTariffList" role="list"></div>
+          <p class="charge-tariff-empty" id="chargeTariffEmpty">Тарифов пока нет. Добавьте первый — например «Домашний».</p>
+          <div class="charge-tariff-add">
+            <label class="field">
+              <span>Название тарифа</span>
+              <input type="text" id="chargeTariffName" placeholder="Домашний" autocomplete="off" maxlength="80">
+            </label>
+            <label class="field">
+              <span>Цена за 1 кВт·ч, <span class="byn-sign" role="img" aria-label="белорусский рубль"></span></span>
+              <input type="text" id="chargeTariffPrice" inputmode="decimal" placeholder="0,73" autocomplete="off" spellcheck="false">
+            </label>
+            <button type="button" class="wide ghost" id="chargeTariffAdd">Добавить тариф</button>
+          </div>
+          <p class="field-note">Нажмите на зарядку в истории, чтобы выбрать тариф и исправить кВт·ч или сумму. Потери считаются по разнице заряда ВВ-батареи и исправленным кВт·ч: свежие правки важнее старых.</p>
+          <p class="form-status" id="chargeTariffStatus" role="status" aria-live="polite"></p>
+        </div>
+      </section>
+    <label class="check-row bb-legacy">
+      <input type="checkbox" id="remindToggle">
+      <span>Напоминать каждые 15 минут, что климат включён</span>
+    </label>
+
+    
+
+<h2 class="section-title bb-legacy">Батареи</h2>
+    <div class="card form bb-legacy">
+      <div class="segmented" id="batSourceSeg" role="group" aria-label="Источник данных о батареях">
+        <button data-bat="sim">Симулятор</button>
+        <button data-bat="http">Мост</button>
+      </div>
+      <label class="field" id="batUrlField" hidden>
+        <span>URL моста (JSON)</span>
+        <input type="url" id="batUrl" placeholder="http://192.168.1.50:8787/battery" autocomplete="off" spellcheck="false">
+      </label>
+      <button class="wide ghost" id="batTest">Проверить источник</button>
+      <p class="form-status" id="batStatus"></p>
+      <p class="tiny">Kitty Launcher (стоковый лаунчер с котом) не имеет публичного API. Заряд ВВ и 12 В можно отдать мостом: приложение на головном устройстве/малине читает интенты, лог или CAN и отдаёт JSON. Пример — <code>tools/battery_bridge.py</code>. 12 В часто доступно только через CAN/OBD (PID 42).</p>
+    </div>
+
+    
+
+<h2 class="section-title bb-legacy">Установка</h2>
+    <p class="tiny bb-legacy" id="installHint">iPhone: Safari → «Поделиться» → «На экран “Домой”». Android: Chrome → меню → «Установить приложение».</p>
+    <button class="wide ghost bb-legacy" id="installBtn" hidden>Установить приложение</button>
+
+    
+    </div>
+
+    <div class="tab-panel bb-legacy" data-panel="telegram">
+<h2 class="section-title">Telegram-бот</h2>
+    <div class="card form">
+      <label class="field">
+        <span>Токен от @BotFather</span>
+        <div class="input-row">
+          <input type="password" id="tokenInput" placeholder="123456789:AA…" autocomplete="off" spellcheck="false">
+          <button class="icon-btn" id="toggleToken" aria-label="Показать токен"><svg class="ic"><use href="#i-eye"/></svg></button>
+        </div>
+      </label>
+      <label class="field">
+        <span>Точное имя бота (без @)</span>
+        <input type="text" id="botNameInput" placeholder="butler_car_bot" autocomplete="off" autocapitalize="off" spellcheck="false">
+      </label>
+      <label class="check-row">
+        <input type="checkbox" id="rememberToken">
+        <span>Запомнить токен на этом устройстве</span>
+      </label>
+      <p class="tiny">Проверяются оба пункта: токен должен быть действительным, а имя — совпадать с именем бота, которому он принадлежит. Иначе подключение не запустится.</p>
+      <p class="tiny" id="tokenStoreHint">Пока «Запомнить» выключено, токен живёт только в памяти вкладки. Включённый режим хранит его в localStorage браузера — это удобно, но не так надёжно, как Keychain.</p>
+      <button class="wide primary" id="verifyBtn">Проверить и подключить</button>
+      <p class="form-status" id="formStatus"></p>
+      <div class="pairing" id="pairingBox" hidden>
+        <div id="pairingCodeArea">
+          <div class="pairing-head">
+            <span>Код привязки чата</span>
+            <button class="link" id="newPairing">Новый код</button>
+          </div>
+          <div class="pair-code" id="pairCode">— — —</div>
+          <p class="tiny" id="pairHint">Отправьте код боту в Telegram. Он одноразовый и действует 10 минут.</p>
+        </div>
+        <div class="chats" id="chatList"></div>
+        <button class="link" id="addPairing" hidden>Привязать ещё чат</button>
+      </div>
+      <button class="wide ghost" id="disconnectBtn" hidden>Отключить бота</button>
+      <button class="wide ghost" id="testNotify">Проверить уведомление в Telegram</button>
+    </div>
+
+    
+    </div>
+
+    <div class="tab-panel" data-panel="module">
+<div class="bb-legacy">
+<h2 class="section-title">Машина</h2>
+    <p class="tiny">Пробуждение и остановка машины через модуль: команды <code>/relay</code> и <code>/off</code>.</p>
+    <p class="tiny">Кнопка питания на главной включает и выключает только климат. Здесь — отдельные команды пробуждения машины (подача реле) и её остановки.</p>
+    <div class="card form" id="bbCarCard">
+      <p class="tiny">ESP32/4G-модуль: приложение не запускает машину само, а отправляет запрос на его URL. Укажите адреса кнопок «Активировать реле» и «Стоп».</p>
+      <label class="field"><span>URL запуска</span><input type="url" id="deviceStartInput" placeholder="http://192.168.4.1/relay?on=1" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>URL остановки</span><input type="url" id="deviceStopInput" placeholder="http://192.168.4.1/relay?on=0" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>URL статуса (JSON, необязательно)</span><input type="url" id="deviceStatusInput" placeholder="http://192.168.4.1/api/status" autocomplete="off" spellcheck="false"></label>
+      <div class="input-row">
+        <input type="text" id="deviceUserInput" placeholder="Логин" autocomplete="off" spellcheck="false">
+        <input type="password" id="devicePassInput" placeholder="Пароль" autocomplete="off" spellcheck="false">
+      </div>
+      <div class="row-btns">
+        <button class="wide ghost" id="deviceTestBtn">Проверить</button>
+        <button class="wide primary" id="deviceStartBtn">Старт</button>
+        <button class="wide ghost" id="deviceStopBtn">Стоп</button>
+      </div>
+      <p class="form-status" id="deviceStatusOut"></p>
+      <p class="form-status error" id="deviceLock" hidden></p>
+      <p class="tiny">Модуль должен быть доступен с телефона по Wi-Fi или 4G. HTTP (не HTTPS) на Android разрешён.</p>
+    </div>
+</div>
+
+    <h2 class="section-title">Telegram-релей</h2>
+    <div class="card form">
+      <p class="tiny">Управление машиной из любой точки: <strong>бот BoxButler</strong> отправляет команды в канал или тему группы, а бот машины их читает.</p>
+      <label class="check-row">
+        <input type="checkbox" id="tgRelayEnabledToggle">
+        <span>Управлять через Telegram-канал или группу (вне сети машины)</span>
+      </label>
+      <label class="field">
+        <span>Токен бота BoxButler</span>
+        <div class="input-row">
+          <input type="password" id="tgRelayTokenInput" placeholder="123456789:AA…" autocomplete="off" spellcheck="false">
+          <button class="icon-btn" type="button" id="tgRelayTokenToggle" aria-label="Показать токен"><svg class="ic"><use href="#i-eye"/></svg></button>
+        </div>
+        <small class="field-note">Это отдельный бот, которого вы создали в @BotFather для отправки команд из приложения. Он не бот машины: токен бота машины сюда вводить не нужно.</small>
+      </label>
+      <label class="field">
+        <span>ID канала/группы</span>
+        <input type="text" id="tgRelayChatInput" placeholder="-100…" inputmode="numeric" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>ID темы (для группы с темами)</span>
+        <input type="text" id="tgRelayThreadInput" placeholder="например 42 (пусто — канал/без темы)" inputmode="numeric" autocomplete="off" spellcheck="false">
+      </label>
+      <label class="field">
+        <span>Бот машины — username без @</span>
+        <input type="text" id="tgRelayBotInput" placeholder="my_car_bot" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <small class="field-note">Username бота, установленного в машине, без @ (например, my_car_bot). Если вставить с @, символ уберётся автоматически. Это не бот BoxButler, чей токен указан выше.</small>
+      </label>
+      <button class="wide ghost" type="button" id="tgRelayFindBtn">Найти канал/тему</button>
+      <p class="form-status" id="tgRelayStatusOut"></p>
+      <div id="tgRelayChannelPick" hidden></div>
+      <div id="tgRelayChannelCmdRow" class="channel-command" hidden>
+        <p class="channel-command-kicker">Последний шаг</p>
+        <p class="channel-command-title" id="tgRelayChannelCmdLabel">Что отправить боту машины</p>
+        <div class="channel-command-row">
+          <code class="channel-command-value" id="tgRelayChannelCmd"></code>
+          <button class="wide ghost" type="button" id="tgRelayChannelCmdCopy">Скопировать команду</button>
+        </div>
+        <p class="channel-command-hint" id="tgRelayChannelCmdHint" aria-live="polite"></p>
+      </div>
+      <details class="settings-help">
+        <summary>Как подключить канал или группу</summary>
+        <div class="settings-help-body">
+          <p class="tiny">Все поля вводятся вручную. «Найти канал/тему» — необязательная подсказка: она заполняет только ID канала/группы и темы, а «Бот машины» нужно указать самостоятельно.</p>
+          <p class="tiny">Приватный канал: создайте бота BoxButler у @BotFather; добавьте его и бота машины в приватный канал (обоих — администраторами); напишите в канале что-нибудь; нажмите «Найти канал/тему»; затем отправьте в личный чат с ботом машины команду <code>/channel &lt;ID канала&gt;</code> (её можно показать/скопировать выше) — после этого бот машины принимает команды из канала. Bot-to-Bot Communication Mode для канала не нужен.</p>
+          <p class="tiny">Группа с темами: добавьте бота BoxButler и бота машины в группу; сделайте бота BoxButler администратором (чтобы он видел темы при поиске и мог писать), а бота машины — участником или администратором с правом писать в нужную тему. В @BotFather включите <strong>Bot-to-Bot Communication Mode</strong> у бота машины (лучше и у бота BoxButler); Group Privacy у бота машины можно выключить, но с упоминанием команда должна доходить и без этого. Напишите сообщение в нужной теме, нажмите «Найти канал/тему», затем отправьте в личный чат с ботом машины команду <code>/channel &lt;ID группы&gt; &lt;ID темы&gt;</code>. Для группы с темами без ID темы бот машины будет работать только в General (общей теме); для другой темы укажите её ID.</p>
+          <p class="tiny">Команды уходят в канал/группу с упоминанием бота машины: <code>/on@&lt;username&gt; 60</code>, <code>/relay@&lt;username&gt;</code> и т. п. Команду <code>/channel</code> выше отправляете вы сами в личный чат — упоминание в ней не нужно.</p>
+          <p class="tiny">Автоотключение ведёт модуль: команда <code>/on</code> получает минуты. Приложение периодически запрашивает <code>/status</code> и обновляет салон и настройки; служебные запросы и ответы удаляются из чата.</p>
+          <p class="tiny">Команды, которых нет у бота машины, не отправляются. В браузерной PWA отправка в Telegram тоже может работать, но CORS может мешать — надёжнее установленное приложение BoxButler для Android или iOS.</p>
+        </div>
+      </details>
+    </div>
+
+    <h2 class="section-title bb-legacy">Расписание</h2>
+    <div class="card form bb-legacy" id="scheduleList"></div>
+    <button type="button" class="schedule-add bb-legacy" id="scheduleAdd">+ Добавить будильник</button>
+    <p class="tiny bb-legacy">Работает, пока приложение открыто и бот online; время — местное.</p>
+
+    
+    </div>
+
+    <div class="tab-panel" data-panel="log">
+      <h2 class="section-title">Журнал ботов</h2>
+      <div class="card form">
+        <p class="tiny">Здесь собираются входящие сообщения Telegram-ботов. Чтобы они не показывались в уведомлениях, отключите уведомления этого чата в Telegram (чат/группа → «Без звука»). BoxButler продолжит получать сообщения через Bot API.</p>
+        <div class="log-list" id="logList"><div class="log-empty">Пока пусто — здесь появятся сообщения ботов.</div></div>
+        <button type="button" class="log-clear" id="logClear">Очистить</button>
+      </div>
+    </div>
+
+    <div class="tab-panel bb-legacy" data-panel="comfort">
+<h2 class="section-title">Комфорт</h2>
+    <div class="card form">
+      <div class="comfort-grid">
+        <label class="field"><span>Подогрев ниже, °C</span><input type="number" id="comfortHeatInput" min="-20" max="30" step="0.5"></label>
+        <label class="field"><span>Охлаждение выше, °C</span><input type="number" id="comfortCoolInput" min="15" max="50" step="0.5"></label>
+      </div>
+      <label class="check-row"><input type="checkbox" id="comfortAutoToggle"><span>Включать климат автоматически по порогам</span></label>
+      <label class="check-row"><input type="checkbox" id="comfortAlertToggle"><span>Предупреждать в Telegram</span></label>
+      <p class="tiny">Сообщение приходит не чаще раза в 30 минут, когда температура салона выходит за пороги.</p>
+    </div>
+
+    <h2 class="section-title">Достижение цели</h2>
+    <div class="card form">
+      <div class="segmented" id="targetNotifySeg" role="group" aria-label="Куда присылать сообщение о достижении цели">
+        <button data-target-notify="app">Приложение</button>
+        <button data-target-notify="telegram">Telegram</button>
+        <button data-target-notify="both">Оба</button>
+        <button data-target-notify="off">Выкл</button>
+      </div>
+      <p class="tiny">Когда температура салона доходит до цели (±0,3 °C), приходит сообщение: «🎯 Цель достигнута». Один раз на каждое достижение.</p>
+      <button class="wide ghost" id="pushTestBtn">Проверить push-уведомление</button>
+      <p class="form-status" id="pushTestStatus"></p>
+    </div>
+
+    
+    </div>
+
+    <div class="tab-panel bb-legacy" data-panel="more">
+<h2 class="section-title">Безопасность</h2>
+    <ul class="bullets">
+      <li>Токен проверяется через getMe, имя бота — по точному совпадению. При расхождении бот не запускается.</li>
+      <li>Управлять климатом может только чат, привязанный одноразовым кодом.</li>
+      <li>Не больше 20 команд в минуту с чата, значения ограничены: 16…30 °C, обдув 0…8, сиденье 0…3.</li>
+      <li>Автоотключение — по выбранному времени, от 0 до 60 минут с шагом в 1 минуту. Токен не пишется в логи и не показывается в интерфейсе.</li>
+      <li>Бот работает, пока приложение открыто: iOS и Android приостанавливают сеть в фоне.</li>
+    </ul>
+
+    
+
+<h2 class="section-title">Команды бота</h2>
+    <div class="card form">
+      <p class="tiny">Те же действия, что кнопки в приложении. Аргумент можно числом или шагом (+1/−1).</p>
+      <ul class="cmd-list">
+        <li><code>/on</code> · <code>/off</code> — климат</li>
+        <li><code>/temp 23.5</code> — цель, 16…30 °C</li>
+        <li><code>/fan 3</code> — обдув, 0…8</li>
+        <li><code>/flow ноги</code> — поток: <code>лицо</code>, <code>ноги</code>, <code>стекло</code>, <code>ноги+стекло</code>, <code>лицо+ноги</code></li>
+        <li><code>/seat 2</code> — подогрев сиденья, 0…3</li>
+        <li><code>/vent 2</code> — вентиляция, 0…3 (алиас <code>/cool</code>)</li>
+        <li><code>/auto on</code> — авто-обдув</li>
+        <li><code>/status</code> · <code>/battery</code> · <code>/version</code></li>
+      </ul>
+    </div>
+
+    
+
+<h2 class="section-title">О программе</h2>
+    <div class="card form">
+      <div class="about-head"><strong>Butler <span id="appVersion">1.22.62</span></strong></div>
+    </div>
+
+    
+
+<p class="tiny version">Butler Mobile <span id="footerVersion">1.8.0</span> · климат автомобиля</p>
+    </div>
+
+    <div class="settings-savebar" role="group" aria-label="Сохранение настроек">
+      <button type="button" class="wide primary" id="settingsSave">Сохранить</button>
+      <p class="settings-save-hint">Изменения сохраняются автоматически. Кнопка «Сохранить» сохранит все поля ещё раз и покажет подтверждение.</p>
+      <p class="settings-save-status" id="settingsSaveStatus" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="alarmsPage" aria-label="Будильники DF Box" aria-hidden="true">
+  <header class="page-head">
+    <button type="button" class="icon-btn" id="closeAlarms" aria-label="Назад"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <h1>Будильники DF Box</h1>
+    <span class="spacer"></span>
+  </header>
+  <div class="page-body alarms-page-body">
+    <p class="alarms-intro">Будильник DF Box сам разбудит машину и включит прогрев на ГУ — BoxButler и телефон могут быть закрыты. Вы задаёте время прибытия и запас «в пути», а в DF Box уходит рассчитанное время старта.</p>
+    <div id="alarmsBanner" class="alarms-banner" role="status" aria-live="polite" hidden></div>
+    <section class="alarms-card alarm-form-card" id="alarmFormCard" aria-labelledby="alarmFormTitle">
+      <div class="alarm-form-head">
+        <h2 id="alarmFormTitle">Новый будильник</h2>
+        <p class="alarm-form-note">Прогрев: 26 °C · 20 мин · обдув 8 · ноги+стекло · подогрев сиденья 2 · A/C выкл.</p>
+      </div>
+      <div class="alarm-form-grid">
+        <label class="field">
+          <span>Прибытие к</span>
+          <input type="time" id="alarmArrival" value="07:30" step="60" autocomplete="off">
+        </label>
+        <label class="field">
+          <span>В пути, мин</span>
+          <input type="number" id="alarmTravel" value="20" min="0" max="240" step="5" inputmode="numeric" autocomplete="off">
+        </label>
+      </div>
+      <fieldset class="alarm-days-field">
+        <legend>Дни прибытия</legend>
+        <div class="alarm-days" id="alarmDays" role="group" aria-label="Дни недели прибытия">
+          <label class="alarm-day on"><input type="checkbox" value="1" checked><span>Пн</span></label>
+          <label class="alarm-day on"><input type="checkbox" value="2" checked><span>Вт</span></label>
+          <label class="alarm-day on"><input type="checkbox" value="3" checked><span>Ср</span></label>
+          <label class="alarm-day on"><input type="checkbox" value="4" checked><span>Чт</span></label>
+          <label class="alarm-day on"><input type="checkbox" value="5" checked><span>Пт</span></label>
+          <label class="alarm-day"><input type="checkbox" value="6"><span>Сб</span></label>
+          <label class="alarm-day"><input type="checkbox" value="7"><span>Вс</span></label>
+        </div>
+      </fieldset>
+      <label class="check-row alarm-enabled-row">
+        <input type="checkbox" id="alarmEnabled" checked>
+        <span>Будильник включён</span>
+      </label>
+      <p class="alarm-preview" id="alarmPreview" aria-live="polite">Старт в DF Box: 07:10 · дни старта: Пн–Пт</p>
+      <p class="alarm-form-error" id="alarmFormError" role="alert" hidden></p>
+      <div class="alarm-form-actions">
+        <button type="button" class="wide primary" id="alarmSave">Добавить будильник</button>
+        <button type="button" class="wide ghost" id="alarmEditCancel" hidden>Отменить изменение</button>
+      </div>
+    </section>
+    <div class="alarms-list-head">
+      <div>
+        <h2 class="section-title alarms-list-title">В DF Box Связи</h2>
+        <p class="alarms-summary" id="alarmsSummary" role="status" aria-live="polite">Список ещё не загружен.</p>
+      </div>
+      <button type="button" class="trips-refresh" id="alarmsRefresh">Обновить</button>
+    </div>
+    <div class="alarms-list" id="alarmsList" aria-live="polite"></div>
+    <p class="alarms-updated tiny" id="alarmsUpdated"></p>
+    <div class="alarms-notes">
+      <p class="tiny">Будильник хранится и срабатывает на ГУ DF Box, даже если приложение закрыто. Время старта = прибытие − «в пути»; при переходе через полночь дни старта сдвигаются на предыдущий день.</p>
+      <p class="tiny">«В пути» — ручной запас без карт и пробок; он сохраняется в BoxButler рядом с id будильника. DF Box хранит только время старта.</p>
+      <p class="tiny" id="alarmsLegacyNote" hidden></p>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="linkCheckPage" aria-label="Проверка связи" aria-hidden="true">
+  <header class="page-head">
+    <button type="button" class="icon-btn" id="closeLinkCheck" aria-label="Назад"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <h1>Проверка связи</h1>
+    <span class="spacer"></span>
+    <button type="button" class="link-check-refresh" id="linkCheckRefresh">Проверить сейчас</button>
+  </header>
+  <div class="page-body link-check-page-body">
+    <p class="link-check-intro">Что сейчас происходит с Telegram-релеем, модулем и ГУ. Данные — с этого телефона; токены и ID здесь не показываются.</p>
+    <div class="link-check-summary" id="linkCheckSummary" role="status" aria-live="polite" data-level="idle"></div>
+    <div class="link-check-list" id="linkCheckBody"></div>
+    <p class="link-check-updated" id="linkCheckUpdated"></p>
+    <p class="link-check-status" id="linkCheckStatus" role="status" aria-live="polite"></p>
+    <button type="button" class="wide ghost" id="linkCheckOpenSettings">Открыть Настройки → Связь</button>
+  </div>
+</section>
+
+<section class="page" id="aboutPage" aria-label="О программе" aria-hidden="true">
+  <header class="page-head">
+    <button type="button" class="icon-btn" id="closeAbout" aria-label="Назад"><svg class="ic" aria-hidden="true"><use href="#i-back"/></svg></button>
+    <h1>О программе</h1>
+    <span class="spacer"></span>
+  </header>
+  <div class="page-body about-page-body">
+    <section class="about-hero" aria-labelledby="aboutName">
+      <p class="about-kicker">Климат автомобиля</p>
+      <h2 class="about-name" id="aboutName">BoxButler</h2>
+      <p class="about-version">Версия <b id="aboutVersion">1.38.0</b></p>
+      <p class="about-note">Управление климатом Dongfeng Box через DF Box Связь и Telegram-релей: салон, экран ГУ, сценарии «Прогрев» и «Снежинка», поездки и зарядки.</p>
+    </section>
+    <h2 class="section-title">Совместимость</h2>
+    <section class="about-card" aria-label="Совместимые версии">
+      <div class="about-compat-row"><span>DF Box Связь</span><b id="aboutDfboxVersion">1.5.50+</b></div>
+      <div class="about-compat-row"><span>Прошивка DF Box Bridge</span><b id="aboutFirmwareVersion">1.4.21+</b></div>
+      <p class="about-compat-note">Нужны для актуального экрана ГУ и команд Telegram-релея. На более старых версиях экран ГУ может не приходить, а часть команд — не выполняться.</p>
+    </section>
+    <h2 class="section-title">Обновления</h2>
+    <nav class="about-links" aria-label="Ссылки на обновления">
+      <a class="about-link" href="https://github.com/ded-boro-ded/BoxButler/releases/latest" target="_blank" rel="noopener noreferrer">
+        <span class="about-link-text"><strong>BoxButler</strong><small>Последний релиз на GitHub · Releases latest</small></span>
+        <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
+      </a>
+      <a class="about-link" href="https://github.com/ded-boro-ded/remote_control_ded/releases/latest" target="_blank" rel="noopener noreferrer">
+        <span class="about-link-text"><strong>DF Box Связь</strong><small>Релизы приложения и прошивки на GitHub</small></span>
+        <svg class="ic" aria-hidden="true"><use href="#i-chev"/></svg>
+      </a>
+    </nav>
+    <p class="about-footnote">Ссылки открываются во внешнем браузере и требуют интернет. Версия BoxButler показана из установленного приложения, а не из сети.</p>
+  </div>
+</section>
+
+<section class="page" id="tripsPage" aria-label="Поездки" aria-hidden="true">
+  <header class="page-head">
+    <button class="icon-btn" id="closeTrips" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+    <h1>Поездки</h1>
+    <span class="spacer"></span>
+  </header>
+  <div class="page-body">
+    <div class="trips-tabs" role="tablist" aria-label="Поездки: текущий месяц или архив">
+      <button type="button" class="trips-tab is-active" id="tripsTabCurrent" role="tab" aria-selected="true" aria-controls="tripsCard" tabindex="0">Текущий месяц</button>
+      <button type="button" class="trips-tab" id="tripsTabArchive" role="tab" aria-selected="false" aria-controls="tripsCard" tabindex="-1">Архив</button>
+    </div>
+    <section class="trips-card" id="tripsCard" role="tabpanel" aria-labelledby="tripsTabCurrent">
+      <div class="trips-archive-months" id="tripsArchiveMonths" role="group" aria-label="Сохранённые месяцы" hidden></div>
+      <p class="trips-archive-empty" id="tripsArchiveEmpty" hidden>Архив пока пуст — сохранённых прошлых месяцев нет. Он пополняется автоматически после окончания месяца.</p>
+      <div class="trips-report" id="tripsReport">
+        <div class="trips-head">
+          <div class="trips-title-wrap">
+            <h2 class="trips-title">Поездки за месяц</h2>
+            <p class="trips-month" id="tripsMonth">Текущий месяц</p>
+          </div>
+          <button type="button" class="trips-refresh" id="tripsRefresh">Обновить</button>
+        </div>
+        <div class="trips-totals">
+          <div><strong id="tripsKm">—</strong><span>км</span></div>
+          <div class="trips-time-tile" id="tripsTimeTile" aria-label="Время в пути">
+            <div class="trips-time-values">
+              <strong id="tripsHours">—</strong>
+              <em class="trips-time-colon" aria-hidden="true">:</em>
+              <strong id="tripsMinutes">—</strong>
+            </div>
+            <div class="trips-time-units">
+              <span>часы</span>
+              <span aria-hidden="true"></span>
+              <span>минуты</span>
+            </div>
+          </div>
+          <div><strong id="tripsCount">—</strong><span>поездок</span></div>
+        </div>
+        <div class="trips-weeks" id="tripsWeeks" role="group" aria-label="Пробег по неделям"></div>
+        <p class="trips-note" id="tripsNote"></p>
+      </div>
+    </section>
+    <div class="trips-archive-foot" id="tripsArchiveFoot" hidden>
+      <button type="button" class="trips-archive-clear" id="tripsArchiveClear" disabled>
+        <svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>
+        <span>Очистить архив</span>
+      </button>
+      <p class="trips-archive-note">Архив хранит только те месячные отчёты, которые BoxButler уже получил. Он пополняется автоматически после окончания месяца; месяцы, которых в BoxButler не было, восстановить нельзя.</p>
+    </div>
+  </div>
+</section>
+
+<section class="page" id="chargesPage" aria-label="Зарядка" aria-hidden="true">
+  <header class="page-head">
+    <button class="icon-btn" id="closeCharges" aria-label="Назад"><svg class="ic"><use href="#i-back"/></svg></button>
+    <h1>Зарядка</h1>
+    <span class="spacer"></span>
+    <button type="button" class="charges-refresh" id="chargesRefresh">Обновить</button>
+  </header>
+  <div class="page-body">
+    <section class="charges-card" id="chargesCard" aria-label="История зарядок">
+      <div class="charges-head">
+        <div class="charges-title-wrap">
+          <h2 class="charges-title">История зарядок</h2>
+          <p class="charges-range" id="chargesRange">За всё время</p>
+        </div>
+        <span class="charges-count" id="chargesCount"></span>
+      </div>
+      <p class="charges-sync" id="chargesSyncStatus" role="status" aria-live="polite"></p>
+      <div class="charge-totals" id="chargeTotals" role="group" aria-label="Общие суммы за зарядки" hidden>
+        <div class="charge-period-tabs" id="chargePeriodTabs" role="group" aria-label="Период для суммы зарядок">
+          <button type="button" data-charge-period="3" aria-pressed="false" aria-label="За 3 месяца">3 мес.</button>
+          <button type="button" data-charge-period="6" aria-pressed="false" aria-label="За 6 месяцев">6 мес.</button>
+          <button type="button" data-charge-period="12" aria-pressed="false" aria-label="За год">Год</button>
+          <button type="button" data-charge-period="all" aria-pressed="true" aria-label="За всё время" class="on">Всё время</button>
+        </div>
+        <div class="charge-total charge-total-selected">
+          <span class="charge-total-label" id="chargePeriodLabel">За всё время</span>
+          <strong class="charge-total-sum" id="chargePeriodTotal"></strong>
+          <small class="charge-total-sub" id="chargePeriodSub"></small>
+        </div>
+      </div>
+      <p class="charges-edit-hint" id="chargesEditHint" hidden></p>
+      <div class="charges-list" id="chargesList" role="list"></div>
+      <p class="charges-empty" id="chargesEmpty">Зарядок пока нет. Историю ведёт ГУ — BoxButler может быть закрыт. Если ГУ спит или нет связи, новых наблюдений не будет.</p>
+    </section>
+    <button type="button" class="charges-clear" id="chargesClear">
+      <svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>
+      <span>Очистить историю</span>
+    </button>
+    <p class="charges-note">История копится за всё время. Зарядки ведёт ГУ по росту заряда ВВ-батареи на стоянке; BoxButler запрашивает их через Telegram. Если ГУ спит или нет связи, новых наблюдений нет.</p>
+  </div>
+</section>
+
+<dialog class="charge-tariff-dialog" id="chargeTariffDialog" aria-labelledby="chargeTariffDialogTitle">
+  <header class="charge-tariff-dialog-head">
+    <div>
+      <h2 id="chargeTariffDialogTitle">Выберите тариф</h2>
+      <p>Цена указана за 1 кВт·ч</p>
+    </div>
+    <button type="button" class="icon-btn" id="chargeTariffDialogClose" aria-label="Закрыть выбор тарифа">
+      <svg class="ic"><use href="#i-close"/></svg>
+    </button>
+  </header>
+  <div class="charge-tariff-options" id="chargeTariffDialogList"></div>
+</dialog>
+
+<dialog class="car-off-dialog" id="carOffDialog" aria-modal="true" aria-labelledby="carOffTitle" aria-describedby="carOffText">
+  <form method="dialog" class="car-off-card">
+    <div class="car-off-icon" aria-hidden="true"><svg class="ic"><use href="#i-power"/></svg></div>
+    <h2 id="carOffTitle">Выключить машину?</h2>
+    <p class="car-off-text" id="carOffText">Машина и климат выключатся полностью. Нажатие на кнопку питания только открывает это подтверждение — выключение произойдёт после нажатия «Выключить».</p>
+    <p class="car-off-note">«Отмена» или Escape закроют окно и ничего не отправят.</p>
+    <div class="car-off-actions">
+      <button type="submit" class="wide ghost" id="carOffCancel" value="cancel" autofocus>Отмена</button>
+      <button type="button" class="wide car-off-confirm" id="carOffConfirm">Выключить</button>
+    </div>
+  </form>
+</dialog>
+
+<div class="onboarding" id="onboarding" role="dialog" aria-modal="true" aria-labelledby="onboardingTitle" hidden>
+  <form class="onboarding-card" id="onboardingForm" novalidate>
+    <h2 id="onboardingTitle">Подключение к машине</h2>
+    <p>BoxButler управляет климатом через Telegram. Данные можно ввести сейчас или позже — в «Настройки → Связь». Визуализация и симулятор доступны сразу; релей после сохранения остаётся выключенным.</p>
+
+    <label class="field">
+      <span>Токен бота BoxButler</span>
+      <input type="password" id="onboardingToken" placeholder="123456789:AA…" autocomplete="off" spellcheck="false">
+      <small class="onboarding-hint">Создайте отдельного бота для BoxButler в @BotFather и скопируйте его токен. Это не бот машины: его токен сюда не нужен.</small>
+    </label>
+
+    <label class="field">
+      <span>ID канала или группы</span>
+      <input type="text" id="onboardingChat" placeholder="-100…" inputmode="numeric" autocomplete="off" spellcheck="false">
+      <small class="onboarding-hint">Отрицательное число вида -100… — чат, куда бот BoxButler отправляет команды.</small>
+    </label>
+
+    <label class="field">
+      <span>ID темы (необязательно)</span>
+      <input type="text" id="onboardingThread" placeholder="42" inputmode="numeric" autocomplete="off" spellcheck="false">
+      <small class="onboarding-hint">Только для группы с темами. Для канала или темы General оставьте пустым.</small>
+    </label>
+
+    <label class="field">
+      <span>Бот машины — username без @</span>
+      <input type="text" id="onboardingBot" placeholder="имя_бота_машины" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <small class="onboarding-hint">Username бота, установленного в машине, без @. Это не бот BoxButler, токен которого вы ввели выше.</small>
+    </label>
+
+    <details class="onboarding-help">
+      <summary>Где взять данные</summary>
+      <ol>
+        <li>Создайте бота BoxButler в @BotFather командой <code>/newbot</code> — это тот, чей токен вы вводите здесь.</li>
+        <li>Добавьте бота BoxButler и бота машины в одну группу или канал. Для группы с темами — в нужную тему.</li>
+        <li>У бота машины в @BotFather включите <strong>Bot-to-Bot Communication Mode</strong>.</li>
+        <li>ID группы/канала и темы можно найти позже в «Настройки → Связь → Найти канал/тему».</li>
+      </ol>
+    </details>
+
+    <p class="form-status" id="onboardingStatus"></p>
+    <div class="onboarding-actions">
+      <button type="submit" class="wide primary" id="onboardingSave">Сохранить</button>
+      <button type="button" class="wide ghost" id="onboardingLater">Отложить ввод данных</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
