@@ -3,11 +3,21 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.38.2";
-export const BUILD_CODE = 13802;
+export const APP_VERSION = "1.38.3";
+export const BUILD_CODE = 13803;
 export const BUILD_DATE = "2026-12-25";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.38.3",
+    date: "2026-12-25",
+    title: "BoxButler: при открытии климата салон не сжимается — как в Android",
+    changes: [
+      "Возвращено поведение Android-приложения: при открытии панели климата или сиденья изображение салона сохраняет пропорции 1080/1935, а страница прокручивается к панели.",
+      "В закрытом состоянии главный экран по-прежнему занимает ровно 100dvh без прокрутки; адаптивный онбординг сохранён.",
+      "На 390×664 высота салона при открытой панели — 641 px (было 176 px); на 320×568 — 546 px (было 80 px).",
+    ],
+  },
   {
     version: "1.38.2",
     date: "2026-12-25",

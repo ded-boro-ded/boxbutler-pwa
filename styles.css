@@ -5372,9 +5372,6 @@ body[data-theme="dark"] .car-off-actions .car-off-confirm {
    Раньше .app только min-height:100dvh и контент (cabin + скрытые панели)
    выталкивал документ вниз. Теперь оболочка фиксирована по высоте, а салон
    занимает оставшееся место и обрезается через object-fit: cover. */
-html,
-body { height: 100%; }
-body { overflow: hidden; }
 .app {
   height: 100vh;
   height: 100dvh;
@@ -5394,3 +5391,17 @@ body { overflow: hidden; }
   min-height: 0;
   max-height: 100%;
 }
+
+/* Как в Android-приложении: когда открывается панель климата/сиденья,
+   фото салона НЕ сжимается и не обрезается. Ему возвращается натуральная
+   высота по пропорции 1080/1935, а страница прокручивается к панели
+   (js togglePanel() сам делает window.scrollBy). В закрытом состоянии
+   главный экран по-прежнему занимает ровно 100dvh без прокрутки. */
+body.panel-open .app {
+  height: auto;
+  min-height: 100vh;
+  min-height: 100dvh;
+  overflow: visible;
+}
+body.panel-open .main { grid-template-rows: auto auto; }
+body.panel-open .cabin-card .cabin { flex: none; }
