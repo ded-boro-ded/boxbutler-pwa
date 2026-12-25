@@ -3,11 +3,20 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.38.3";
-export const BUILD_CODE = 13803;
+export const APP_VERSION = "1.38.4";
+export const BUILD_CODE = 13804;
 export const BUILD_DATE = "2026-12-25";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.38.4",
+    date: "2026-12-25",
+    title: "BoxButler: баннер «Доступно обновление» с кнопкой «Обновить сейчас»",
+    changes: [
+      "При выходе новой версии PWA поверх интерфейса появляется баннер с кнопкой «Обновить сейчас»; нажатие перезагружает страницу уже на новой версии.",
+      "Первичная установка service worker баннер не показывает. При возврате в приложение, разблокировке экрана/фокусе и появлении сети приложение раз в минуту проверяет обновление.",
+    ],
+  },
   {
     version: "1.38.3",
     date: "2026-12-25",

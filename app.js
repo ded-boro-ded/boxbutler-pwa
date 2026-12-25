@@ -8174,6 +8174,63 @@ function setupInstall() {
   });
 }
 
+/* --------------------------------------------------- обновление PWA */
+function setupPwaUpdateBanner(registrationPromise) {
+  const banner = $("#updateBanner");
+  const button = $("#updateReloadBtn");
+  if (!banner || !button || !("serviceWorker" in navigator)) return;
+
+  // Первая установка service worker не должна показывать «обновление».
+  // После неё (или если страницей уже управляет SW) любой новый SW — это
+  // обновление, и можно показывать баннер.
+  let canPrompt = Boolean(navigator.serviceWorker.controller);
+  let shown = false;
+  const show = () => {
+    if (!canPrompt || shown) return;
+    shown = true;
+    banner.hidden = false;
+  };
+
+  button.addEventListener("click", () => {
+    button.disabled = true;
+    button.textContent = "Обновляю…";
+    window.location.reload();
+  });
+
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (canPrompt) show();
+    else canPrompt = true; // завершилась первичная установка SW
+  });
+
+  Promise.resolve(registrationPromise)
+    .then((registration) => {
+      if (!registration) return;
+      const trackWorker = (worker) => {
+        if (!worker) return;
+        worker.addEventListener("statechange", () => {
+          if (worker.state === "installed") show();
+        });
+      };
+      if (registration.waiting) show();
+      if (registration.installing) trackWorker(registration.installing);
+      registration.addEventListener("updatefound", () => trackWorker(registration.installing));
+
+      let lastUpdateCheck = 0;
+      const checkForUpdate = () => {
+        if (document.visibilityState !== "visible" || !navigator.onLine) return;
+        const now = Date.now();
+        if (now - lastUpdateCheck < 60000) return;
+        lastUpdateCheck = now;
+        registration.update().catch(() => {});
+      };
+      document.addEventListener("visibilitychange", checkForUpdate);
+      window.addEventListener("online", checkForUpdate);
+      window.addEventListener("focus", checkForUpdate);
+      checkForUpdate();
+    })
+    .catch(() => {});
+}
+
 /* -------------------------------------------------------------------- boot */
 function simulateLoop() {
   let last = performance.now();
@@ -8276,7 +8333,9 @@ function boot() {
         caches.keys().then((keys) => Promise.all(keys.map((key) => caches.delete(key)))).catch(() => {});
       }
     } else {
-      navigator.serviceWorker.register("./sw.js").catch(() => {});
+      const registration = navigator.serviceWorker.register("./sw.js");
+      setupPwaUpdateBanner(registration);
+      registration.catch(() => {});
     }
   }
 
