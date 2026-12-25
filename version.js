@@ -3,11 +3,21 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.38.0";
-export const BUILD_CODE = 13800;
+export const APP_VERSION = "1.38.1";
+export const BUILD_CODE = 13801;
 export const BUILD_DATE = "2026-12-25";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.38.1",
+    date: "2026-12-25",
+    title: "BoxButler: PWA работает офлайн целиком",
+    changes: [
+      "Service worker кэширует все локальные модули, иконки, ассеты салона и vendor — 898 файлов; раньше не кэшировались airglow.js, battery.js, bot-log.js и version.js.",
+      "При офлайне отсутствующий скрипт получает 503, а не HTML index.html; навигация по-прежнему открывает офлайн-оболочку.",
+      "Опубликована бесплатная HTTPS PWA: https://ded-boro-ded.github.io/boxbutler-pwa/ — без установки IPA, Apple ID и подписи.",
+    ],
+  },
   {
     version: "1.38.0",
     date: "2026-12-25",
