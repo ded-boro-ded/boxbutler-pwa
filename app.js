@@ -48,6 +48,7 @@ import {
   tgrelayDownloadFile,
   tgrelayPollUpdates,
   tgrelaySendMessage,
+  telegramMessageTime,
   withBotMention,
 } from "./tgrelay.js";
 import { RelayOutbox, RelayStatusRetry, isTransientStatusError } from "./relay-queue.js";
@@ -160,6 +161,7 @@ const K = {
   tgRelayChat: "butler.tgrelay.chat",
   tgRelayThread: "butler.tgrelay.thread",
   tgRelayBot: "butler.tgrelay.bot",
+  relayOffset: "butler.relay.offset",
   guScreen: "butler.guScreen",
   guScreenAt: "butler.guScreenAt",
   guScreenAuto: "butler.guScreen.auto",
@@ -1018,7 +1020,7 @@ let relayBusy = "";
 let relayFinding = false;
 let relayFoundTargets = [];
 let relayPollBusy = false;
-let relayUpdatesOffset = 0;
+let relayUpdatesOffset = Number(safeGet(K.relayOffset)) || 0;
 const GU_SCREEN_CAPTION = "Экран ГУ · BoxButler";
 const DEFAULT_GU_SCREEN_SRC = "./assets/gu-screen-default.webp";
 let relayScreenRequested = false;
@@ -1198,7 +1200,7 @@ function setRelayLinkPill(state) {
   }
 }
 
-function recordRelayLocation(location) {
+function recordRelayLocation(location, observedAt = Date.now()) {
   if (!location) return;
   const lat = Number(location.lat);
   const lon = Number(location.lon);
@@ -1207,7 +1209,7 @@ function recordRelayLocation(location) {
   // 0,0 — не место автомобиля, а пустой/служебный ответ.
   if (lat === 0 && lon === 0) return;
   relayLocation = { lat, lon };
-  relayLocationAt = Date.now();
+  relayLocationAt = Number(observedAt) > 0 ? Number(observedAt) : Date.now();
   try {
     safeSet(K.location, JSON.stringify({ ...relayLocation, at: relayLocationAt }));
   } catch {
@@ -1267,9 +1269,9 @@ function initCarMap() {
 }
 
 /** Ответ /status без связи с ГУ: машина может спать. Данные — последние известные. */
-function applyRelayNoLink(status) {
+function applyRelayNoLink(status, observedAt) {
   if (!status || status.kind !== "no-link") return;
-  const at = Date.now();
+  const at = Number(observedAt) > 0 ? Number(observedAt) : Date.now();
   relayStatusRetry.reset();
   relayOutbox.cancelPendingRetry("status");
   relayAsleep = true;
@@ -1279,11 +1281,10 @@ function applyRelayNoLink(status) {
   relayLastStatusError = "";
   relayLastStatusErrorAt = 0;
   if (status.battery !== null && status.battery !== undefined) relayBattery = status.battery;
-  relayBatt12 =
-    status.batt12 !== null && status.batt12 !== undefined ? status.batt12 : null;
+  if (status.batt12 !== null && status.batt12 !== undefined) relayBatt12 = status.batt12;
   if (status.odo !== null && status.odo !== undefined) relayOdo = status.odo;
   if (status.target !== null && status.target !== undefined) relayLastKnownTarget = status.target;
-  if (status.location) recordRelayLocation(status.location);
+  if (status.location) recordRelayLocation(status.location, at);
   // ГУ/машина спит: не показываем старое «климат включён». Это только
   // локальное отображение, команды машине не отправляются.
   if (climate.power || climate.fan || climate.seat || climate.vent) {
@@ -1307,23 +1308,25 @@ function applyRelayNoLink(status) {
 }
 
 /** Ответ /temp: ESP отдаёт температуру своего датчика, даже когда ГУ спит. */
-function applyEspTemp(info) {
+function applyEspTemp(info, observedAt) {
   if (!info || info.kind !== "esp-temp") return;
+  const at = Number(observedAt) > 0 ? Number(observedAt) : Date.now();
   if (info.temperature !== null && info.temperature !== undefined) {
     relayEspTemp = info.temperature;
-    relayEspTempAt = Date.now();
+    relayEspTempAt = at;
   }
   if (info.target !== null && info.target !== undefined) relayLastKnownTarget = info.target;
-  relayAsleep = Boolean(info.noLink);
-  if (relayAsleep) relayNoLinkAt = Date.now();
+  // /status — источник истины про связь с ГУ. Ответ /temp мог быть собран до
+  // возвращения машины в сеть и не должен перебивать более свежий /status.
+  if (info.noLink && relayAsleep) relayNoLinkAt = at;
   syncCabinTag();
   if (quickOpen === "state") updateQuick();
 }
 
 /** Обновить климат из ответа /status бота машины. Команды не отправляются. */
-function applyRelayStatus(status) {
+function applyRelayStatus(status, observedAt) {
   if (!status || status.kind !== "status") return;
-  const at = Date.now();
+  const at = Number(observedAt) > 0 ? Number(observedAt) : Date.now();
   const wasAsleep = relayAsleep;
   relayStatusRetry.reset();
   relayOutbox.cancelPendingRetry("status");
@@ -1335,28 +1338,23 @@ function applyRelayStatus(status) {
   relayAsleep = false;
   relayNoLinkAt = 0;
   syncCabinTag();
-  let batteryChanged = false;
   if (status.battery !== null && status.battery !== undefined) {
-    if (relayBattery !== status.battery) batteryChanged = true;
     relayBattery = status.battery;
   }
-  const nextBatt12 =
-    status.batt12 !== null && status.batt12 !== undefined ? status.batt12 : null;
-  if (relayBatt12 !== nextBatt12) batteryChanged = true;
-  relayBatt12 = nextBatt12;
-  const nextOdo = Number.isInteger(status.odo) && status.odo >= 0 ? status.odo : null;
-  if (relayOdo !== nextOdo) batteryChanged = true;
-  relayOdo = nextOdo;
+  // Необязательные строки /status не означают «значение стало неизвестно»:
+  // без АКБ 12 В/пробега в очередном ответе сохраняем последнее известное.
+  if (status.batt12 !== null && status.batt12 !== undefined) relayBatt12 = status.batt12;
+  if (Number.isInteger(status.odo) && status.odo >= 0) relayOdo = status.odo;
   if (
     status.battery !== null &&
     status.battery !== undefined &&
-    status.parked !== false &&
+    status.parked === true &&
     chargesServer.since <= 0
   ) {
     const observed = observeCharge(chargingBook, {
       soc: status.battery,
       odo: relayOdo,
-      at: Date.now(),
+      at,
     });
     if (observed.changed) {
       chargingBook = observed.book;
@@ -1367,7 +1365,7 @@ function applyRelayStatus(status) {
   if (status.target !== null && status.target !== undefined) {
     relayLastKnownTarget = status.target;
   }
-  if (status.location) recordRelayLocation(status.location);
+  if (status.location) recordRelayLocation(status.location, at);
   reconcileChargePlaces();
   const next = { ...climate };
   let changed = false;
@@ -1413,8 +1411,9 @@ function applyRelayStatus(status) {
   if (!changed) {
     setRelayLinkPill("live");
     renderLinkCheck();
-    // Настройки климата могли не измениться, а заряд/напряжение АКБ — измениться.
-    if (batteryChanged && quickOpen === "state") updateQuick();
+    // Даже если климат не изменился, открытый лист должен показать новое
+    // время статуса, связь с ГУ и свежие заряд/напряжение АКБ.
+    if (quickOpen === "state") updateQuick();
     relayReceiptOnStatus(status);
     if (wasAsleep) {
       void relayRefreshTripsAfterReconnect();
@@ -3960,7 +3959,7 @@ async function relayMaybeRequestScreen() {
 }
 
 async function relayMaybeRequestStatus({ force = false } = {}) {
-  if (!force && !relayStatusSettleGate.allows()) return { sent: false, reason: "settle" };
+  if (!relayStatusSettleGate.allows()) return { sent: false, reason: "settle" };
   const now = Date.now();
   // Обычно раз в 15 с; после сетевой ошибки — раньше (2/4/8/12 с), но только
   // внутри 90-секундного окна. После ответа/отправки снова обычный интервал.
@@ -4268,10 +4267,14 @@ async function relayPollUpdatesOnce() {
     renderLinkCheck();
     setRelayLinkPill("connecting");
   }
-  relayUpdatesOffset = result.nextOffset;
+  if (result.nextOffset !== relayUpdatesOffset) {
+    relayUpdatesOffset = result.nextOffset;
+    safeSet(K.relayOffset, String(relayUpdatesOffset));
+  }
   for (const update of result.updates) {
     const msg = update.message || update.channel_post;
     if (!msg || !relayMessageTargetsUs(msg)) continue;
+    const observedAt = telegramMessageTime(msg);
     // Сообщения пользователей не являются статусом; статус присылает бот.
     if (msg.from && msg.from.is_bot === false) continue;
     if (
@@ -4309,7 +4312,7 @@ async function relayPollUpdatesOnce() {
     }
     const tempInfo = parseRelayTempText(msg.text);
     if (tempInfo) {
-      applyEspTemp(tempInfo);
+      applyEspTemp(tempInfo, observedAt);
       await deleteRelayServiceMessage(msg.message_id);
       await clearRelayTempRequests();
       continue;
@@ -4347,13 +4350,13 @@ async function relayPollUpdatesOnce() {
     if (status.kind === "status") {
       climateRevision.applyIfFresh(
         statusRevision,
-        () => applyRelayStatus(status),
+        () => applyRelayStatus(status, observedAt),
         { pending: relayOutbox.hasPending() }
       );
     } else if (status.kind === "no-link") {
       climateRevision.applyIfFresh(
         statusRevision,
-        () => applyRelayNoLink(status),
+        () => applyRelayNoLink(status, observedAt),
         { pending: relayOutbox.hasPending() }
       );
     }
@@ -4576,6 +4579,8 @@ function renderTgRelayForm() {
 }
 
 function syncTgRelayFields() {
+  const oldToken = settings.tgRelay.token;
+  const oldChat = settings.tgRelay.chat;
   let changed = false;
   const tokenInput = $("#tgRelayTokenInput");
   if (tokenInput) {
@@ -4611,7 +4616,13 @@ function syncTgRelayFields() {
     }
     if (botInput.value !== value) botInput.value = value;
   }
-  if (changed) saveSettings();
+  if (changed) {
+    if (oldToken !== settings.tgRelay.token || oldChat !== settings.tgRelay.chat) {
+      relayUpdatesOffset = 0;
+      safeRemove(K.relayOffset);
+    }
+    saveSettings();
+  }
   return changed;
 }
 
@@ -4689,10 +4700,16 @@ function saveOnboarding() {
   const bot = normalizeBotUsername(botRaw);
   if (!bot) return setOnboardingStatus("Укажите username бота машины без @.", "error");
 
+  const prevToken = settings.tgRelay.token;
+  const prevChat = settings.tgRelay.chat;
   settings.tgRelay.token = token;
   settings.tgRelay.chat = chat;
   settings.tgRelay.thread = thread;
   settings.tgRelay.bot = bot;
+  if (prevToken !== token || prevChat !== chat) {
+    relayUpdatesOffset = 0;
+    safeRemove(K.relayOffset);
+  }
   saveSettings();
   safeSet(K.onboarding, "done");
   renderTgRelayForm();
@@ -6931,13 +6948,14 @@ function carStateSheetHtml() {
   );
   html += row(
     "Последний статус",
-    at
-      ? `${statusTimeText(at)} · ${statusAgeText(ageMs)}`
-      : relayAsleep && relayNoLinkAt
-        ? `ГУ не в сети · ${statusAgeText(Date.now() - relayNoLinkAt)}`
+    relayAsleep && relayNoLinkAt > at
+      ? `ГУ не в сети · ${statusAgeText(Date.now() - relayNoLinkAt)}`
+      : at
+        ? `${statusTimeText(at)} · ${statusAgeText(ageMs)}`
         : "нет данных"
   );
-  if (relayEspTemp !== null && relayEspTemp !== undefined) {
+  // ESP-замер имеет смысл только пока ГУ спит: на связи его никто не обновляет.
+  if (relayAsleep && relayEspTemp !== null && relayEspTemp !== undefined) {
     html += '<p class="quick-label">Датчик ESP</p>';
     html += row("Температура", `${fmtTemp(relayEspTemp)} °C`);
     html += row("Обновлено", statusAgeText(relayEspTempAt ? Date.now() - relayEspTempAt : null));
@@ -7716,6 +7734,8 @@ async function checkLinkNow() {
     message = "Запрос /status отправлен. Ответы появятся в карточках по мере поступления.";
   } else if (status && status.reason === "pending") {
     message = "Запрос /status уже выполняется — жду ответа от ГУ.";
+  } else if (status && status.reason === "settle") {
+    message = "Команда ещё применяется — /status уйдёт автоматически через пару секунд.";
   } else if (status && status.reason === "outbox") {
     message = "Очередь команд ещё отправляется — /status уйдёт только после неё. Нажмите «Проверить сейчас» ещё раз через пару секунд.";
   } else if (status && status.reason === "send-error") {

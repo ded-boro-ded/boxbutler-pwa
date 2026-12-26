@@ -1259,3 +1259,15 @@ export async function tgrelayDeleteMessage({
   }
   return { ok: true, status: r.status, error: "" };
 }
+
+
+/**
+ * Время, к которому относится сообщение Telegram (msg.date, секунды).
+ * Не позже текущего времени: часы телефона могут немного спешить.
+ * Нужно, чтобы «Обновлено» показывало возраст замера, а не получения.
+ */
+export function telegramMessageTime(message, now = Date.now()) {
+  const sec = Number(message && message.date);
+  if (!Number.isFinite(sec) || sec <= 0) return now;
+  return Math.min(now, sec * 1000);
+}
