@@ -728,6 +728,7 @@ document.addEventListener("visibilitychange", () => {
     if (!relayScreenSending) relayScreenRequested = false;
   } else {
     relayStatusLastRequestAt = 0;
+    relayRequestTripsOnOpen();
     if (!relayScreenSending) relayScreenRequested = false;
     renderLinkCheck();
     void relayPollTick().catch(() => {});
@@ -741,6 +742,7 @@ window.addEventListener("pageshow", (event) => {
   // Возврат из кэша страниц (bfcache) тоже считается возвратом в приложение.
   if (!event.persisted) return;
   relayStatusLastRequestAt = 0;
+  relayRequestTripsOnOpen();
   if (!relayScreenSending) relayScreenRequested = false;
   void relayPollTick().catch(() => {});
 });
@@ -1070,6 +1072,8 @@ let relayTrips = null;
 let relayTripsRequestIds = [];
 let relayTripsLastRequestAt = 0;
 let relayTripsBusy = false;
+let relayTripsReconnectTimer = 0;
+let relayChargesReconnectTimer = 0;
 let relayTripsError = "";
 let relayTripsArchive = {};
 let tripsView = "current";
@@ -1101,11 +1105,21 @@ const openTripWeeks = new Set();
 
 const RELAY_STATUS_INTERVAL_MS = 15000;
 const RELAY_STATUS_SETTLE_MS = 5000;
+// ГУ применяет climate.set последовательно (~2,5 с на команду). Выбор «Стекло»
+// шлёт сразу 5 команд (auto off + flow ×2 + fan 8): 5 секунд после последней
+// отправки недостаточно — старый /status успевал вернуть fan 3 поверх
+// оптимистичных 8. Доп. пауза растёт с числом команд серии (не больше 10 с).
+const RELAY_COMMAND_SETTLE_MS = 2500;
+const RELAY_COMMAND_SETTLE_MAX_MS = 10000;
 const RELAY_TEMP_INTERVAL_MS = 120000;
 const RELAY_TRIPS_INTERVAL_MS = 60 * 60 * 1000;
 const RELAY_CHARGES_TIMEOUT_MS = 25000;
 const RELAY_CHARGES_MAX_PAGES = 999;
-const relayStatusSettleGate = createStatusSettleGate(RELAY_STATUS_SETTLE_MS);
+const relayStatusSettleGate = createStatusSettleGate(RELAY_STATUS_SETTLE_MS, {
+  perCommandMs: RELAY_COMMAND_SETTLE_MS,
+  maxExtraMs: RELAY_COMMAND_SETTLE_MAX_MS,
+});
+let relayCommandBurst = 0;
 // Ускоренный повтор /status после сетевой ошибки: 2/4/8/12 с, окно 90 с,
 // затем снова обычный интервал 15 с.
 const relayStatusRetry = new RelayStatusRetry();
@@ -1139,7 +1153,8 @@ const relayOutbox = new RelayOutbox({
     // Не спрашиваем новый /status сразу после команды: машине нужно время
     // применить её, иначе свежий по ревизии ответ всё равно покажет старое.
     relayStatusLastRequestAt = Date.now();
-    relayStatusSettleGate.noteCommandSent();
+    relayCommandBurst += 1;
+    relayStatusSettleGate.noteCommandSent(Date.now(), relayCommandBurst);
     relayReceiptOnSent(job);
     relayError = "";
     relayNotice = `Команда отправлена: ${job.text}`;
@@ -1309,6 +1324,7 @@ function applyEspTemp(info) {
 function applyRelayStatus(status) {
   if (!status || status.kind !== "status") return;
   const at = Date.now();
+  const wasAsleep = relayAsleep;
   relayStatusRetry.reset();
   relayOutbox.cancelPendingRetry("status");
   relayLastStatusAt = at;
@@ -1400,6 +1416,10 @@ function applyRelayStatus(status) {
     // Настройки климата могли не измениться, а заряд/напряжение АКБ — измениться.
     if (batteryChanged && quickOpen === "state") updateQuick();
     relayReceiptOnStatus(status);
+    if (wasAsleep) {
+      void relayRefreshTripsAfterReconnect();
+      relayRefreshChargesAfterReconnect();
+    }
     return;
   }
 
@@ -1410,6 +1430,10 @@ function applyRelayStatus(status) {
   setRelayLinkPill("live");
   renderLinkCheck();
   relayReceiptOnStatus(status);
+  if (wasAsleep) {
+    void relayRefreshTripsAfterReconnect();
+    relayRefreshChargesAfterReconnect();
+  }
 }
 
 async function deleteRelayServiceMessage(messageId) {
@@ -3797,15 +3821,65 @@ async function requestRelayTrips({ manual = false } = {}) {
   }
 }
 
-async function relayMaybeRequestTrips() {
+async function relayMaybeRequestTrips({ force = false } = {}) {
   archiveStaleRelayTrips();
   if (!tgRelayEnabled() || relayTripsBusy || relayTripsRequestIds.length) return;
   if (tgRelayConfigProblem()) return;
-  const now = Date.now();
-  if (relayTripsLastRequestAt && now - relayTripsLastRequestAt < RELAY_TRIPS_INTERVAL_MS) return;
-  const current = relayTrips && relayTrips.monthKey === currentTripMonthKey();
-  if (current && relayTrips.at && now - relayTrips.at < RELAY_TRIPS_INTERVAL_MS) return;
+  if (!force) {
+    const now = Date.now();
+    if (relayTripsLastRequestAt && now - relayTripsLastRequestAt < RELAY_TRIPS_INTERVAL_MS) return;
+    const current = relayTrips && relayTrips.monthKey === currentTripMonthKey();
+    if (current && relayTrips.at && now - relayTrips.at < RELAY_TRIPS_INTERVAL_MS) return;
+  }
   await requestRelayTrips();
+}
+
+/** Пинутая выше загрузка поездок: при открытии приложения и при возврате связи. */
+function relayRequestTripsOnOpen() {
+  if (!tgRelayEnabled() || tgRelayConfigProblem()) return;
+  relayTripsLastRequestAt = 0;
+  void relayMaybeRequestTrips({ force: true }).catch(() => {});
+}
+
+/**
+ * GU только что вернулась в сеть. Просим поездки сразу; если в этот момент
+ * висел старый /trips (он может истечь через 25 с), повторим через 30 с — при
+ * условии, что за это время свежий отчёт так и не пришёл.
+ */
+/**
+ * Связь с ГУ вернулась, пока открыта история зарядок. Если запрос уже висел,
+ * даём ему завершиться (он истечёт за 25 с) и через 30 с повторяем; если ответ
+ * уже обновил chargesServer.syncedAt — второй запрос не нужен.
+ */
+function relayRefreshChargesAfterReconnect() {
+  if (!chargesOpen || !tgRelayEnabled() || tgRelayConfigProblem()) return;
+  const started = Date.now();
+  clearTimeout(relayChargesReconnectTimer);
+  const retry = () => {
+    relayChargesReconnectTimer = 0;
+    if (!chargesOpen || relayChargesSyncing || tgRelayConfigProblem()) return;
+    if (chargesServer.syncedAt >= started) return;
+    requestRelayCharges().catch(() => {});
+  };
+  if (!relayChargesSyncing) {
+    requestRelayCharges().catch(() => {});
+  }
+  relayChargesReconnectTimer = setTimeout(retry, 30000);
+}
+
+async function relayRefreshTripsAfterReconnect() {
+  relayTripsLastRequestAt = 0;
+  const started = Date.now();
+  await relayMaybeRequestTrips({ force: true }).catch(() => {});
+  if (relayTrips && Number(relayTrips.fetchedAt) >= started) return;
+  clearTimeout(relayTripsReconnectTimer);
+  relayTripsReconnectTimer = setTimeout(() => {
+    relayTripsReconnectTimer = 0;
+    if (relayAsleep) return;
+    if (relayTrips && Number(relayTrips.fetchedAt) >= started) return;
+    relayTripsLastRequestAt = 0;
+    void relayMaybeRequestTrips({ force: true }).catch(() => {});
+  }, 30000);
 }
 
 async function clearRelayTripsRequests() {
@@ -3922,6 +3996,7 @@ async function relayMaybeRequestStatus({ force = false } = {}) {
   relayLastStatusError = "";
   relayLastStatusErrorAt = 0;
   const messageId = Number(result.data && result.data.result && result.data.result.message_id);
+  relayCommandBurst = 0;
   relayStatusRequestIds.push({
     id: Number.isFinite(messageId) && messageId > 0 ? messageId : 0,
     at: Date.now(),
@@ -6953,7 +7028,7 @@ function updateUI() {
     seatIcon.dataset.mode = mode;
     seatIcon.dataset.level = String(level || 0);
     const use = seatIcon.querySelector("use");
-    if (use) use.setAttribute("href", mode === "vent" ? "#i-snow" : "#i-flame");
+    if (use) use.setAttribute("href", mode === "vent" ? "#i-vent" : "#i-flame");
   }
 
   const group = $("#cabinArt #seat-driver");
@@ -7105,6 +7180,7 @@ function togglePanel(name) {
       if (panel && panel.classList.contains("open")) {
         const footer = $(".quickbar");
         const footerHeight = footer ? footer.getBoundingClientRect().height : 0;
+        // Воздух над нижним баром даёт margin-bottom у .flow-chips: 8 px от панели + 16 px отступа.
         const bottomLimit = window.innerHeight - footerHeight - 8;
         const rect = panel.getBoundingClientRect();
         // Поднимаем изображение вверх ровно настолько, чтобы панель климата
@@ -7186,7 +7262,7 @@ function menuSheetHtml() {
   return `
     <div class="menu-list">
       ${item("state", "i-car", "Состояние авто", "Связь, климат, батареи и место")}
-      ${item("alarms", "i-flame", "Прогрев к 07:30", "Будильники DF Box · работают без телефона")}
+      ${item("alarms", "i-alarm", "Прогрев к 07:30", "Будильники DF Box · работают без телефона")}
       ${item("charges", "i-bolt", "Зарядка", "История зарядок за всё время")}
       ${item("trips", "i-route", "Поездки", "Пробег, время и поездки за месяц")}
     </div>`;
@@ -7275,7 +7351,7 @@ function openQuick(kind, { replaceHistory = false } = {}) {
   quickOpen = kind;
   const title = $("#quickTitle");
   const body = $("#quickBody");
-  const flowIcons = { face: "i-face", feet: "i-feet", glass: "i-glass", feet_glass: "i-glass", face_feet: "i-facefeet" };
+  const flowIcons = { face: "i-face", feet: "i-feet", glass: "i-glass", feet_glass: "i-feetglass", face_feet: "i-facefeet" };
 
   if (kind === "menu") {
     title.textContent = "Об автомобиле";
@@ -7458,7 +7534,7 @@ function openTrips({ replaceHistory = false } = {}) {
   $("#tripsPage").classList.add("open");
   $("#tripsPage").setAttribute("aria-hidden", "false");
   document.body.style.overflow = "hidden";
-  relayMaybeRequestTrips().catch(() => {});
+  relayMaybeRequestTrips({ force: true }).catch(() => {});
 }
 
 function closeTrips(popHistory = true) {
@@ -8521,7 +8597,8 @@ function bindEvents() {
     if (!nameInput || !priceInput) return;
     const name = String(nameInput.value || "").trim().slice(0, 80);
     const price = chargePriceValue(priceInput.value);
-    const unit = $("#chargeTariffUnit")?.value === "min" ? "min" : "kwh";
+    // В Основных настраиваем только цену за кВт·ч: минутных тарифов у нас нет.
+    const unit = "kwh";
     if (!name) {
       nameInput.setAttribute("aria-invalid", "true");
       chargeToggleStatus("Введите название тарифа.", "error");
@@ -9031,6 +9108,7 @@ function boot() {
   loadChargingCatalog();
   startBatteryLoop();
   simulateLoop();
+  relayRequestTripsOnOpen();
 
   // В нативной оболочке ассеты уже лежат в APK и обновляются вместе с ним.
   // Старый service worker из предыдущей установки кэшировал старые файлы и

@@ -42,10 +42,11 @@
     /* Одиночные направления — в верхний ряд (3 кнопки), комбо — ниже
        (2 кнопки по половине ширины, в сумме на всю ширину панели).
        Оба ряда одной высоты, панель не обрезается внутри. */
-    .flow-chips { grid-template-columns: repeat(6, 1fr); grid-auto-rows: 1fr; }
-    .flow-chips button { grid-column: span 2; }
-    .flow-chips button[data-flow="face_feet"],
-    .flow-chips button[data-flow="feet_glass"] { grid-column: span 3; }
+    .flow-chips { grid-template-columns: repeat(5, 1fr); grid-auto-rows: 1fr; margin-bottom: 16px; }
+    .flow-chips button { grid-column: auto; }
+    .flow-chips button .ic { width: 32px; height: 32px; opacity: 0.82; }
+    .flow-chips button.on .ic { opacity: 1; }
+    #panelSeat .quick-actions { margin-top: 8px; margin-bottom: 16px; }
     .panel.open { max-height: none !important; overflow: visible !important; }
     /* Цифры температуры не должны менять ширину и дёргать макет при движении ползунка. */
     .temp-big, .quick-temp .value, .ctag b { font-variant-numeric: tabular-nums; }
@@ -54,28 +55,35 @@
 </head>
 <body data-theme="auto">
 <svg class="sprite" xmlns="http://www.w3.org/2000/svg">
-  <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 6.3a8 8 0 1 0 11.4 0"/></symbol>
-  <symbol id="i-gear" viewBox="0 0 24 24"><path d="M12 8.4a3.6 3.6 0 1 0 0 7.2 3.6 3.6 0 0 0 0-7.2z"/><path d="M19.2 13.4a7.4 7.4 0 0 0 .1-2.8l2-1.5-2-3.4-2.3 1a7.4 7.4 0 0 0-2.4-1.4L14.2 3h-4.4l-.4 2.3a7.4 7.4 0 0 0-2.4 1.4l-2.3-1-2 3.4 2 1.5a7.4 7.4 0 0 0-.1 2.8l-2 1.5 2 3.4 2.3-1a7.4 7.4 0 0 0 2.4 1.4l.4 2.3h4.4l.4-2.3a7.4 7.4 0 0 0 2.4-1.4l2.3 1 2-3.4z"/></symbol>
-  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
-  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8"/></symbol>
-  <symbol id="i-fan" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M12 10c0-3 1-5 3-6 2 1 2 3 1 5-1 1-2 1.5-4 1zM14 12c3 0 5 1 6 3-1 2-3 2-5 1-1-1-1.5-2-1-4zM12 14c0 3-1 5-3 6-2-1-2-3-1-5 1-1 2-1.5 4-1zM10 12c-3 0-5-1-6-3 1-2 3-2 5-1 1 1 1.5 2 1 4z"/></symbol>
-  <symbol id="i-flow" viewBox="0 0 24 24"><path d="M3 7h11a3 3 0 1 0-3-3M3 12h15a3 3 0 1 1-3 3M3 17h8"/></symbol>
-  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 3c1 3 5 5 5 9a5 5 0 0 1-10 0c0-2 1-4 3-6 0 2 1 3 2 4"/></symbol>
-  <symbol id="i-snow" viewBox="0 0 24 24"><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/><path d="M12 6.5l-2-2M12 6.5l2-2M12 17.5l-2 2M12 17.5l2 2M6.5 9l-2.6-.6M6.5 9L6 6.4M17.5 15l2.6.6M17.5 15l.5 2.6M6.5 15l-2.6.6M6.5 15l-.5 2.6M17.5 9l2.6-.6M17.5 9l.5-2.6"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M4.5 12.5l5 5 10-11"/></symbol>
-  <symbol id="i-seat" viewBox="0 0 24 24"><path d="M8 4h7a2 2 0 0 1 2 2v7H8zM6 13h13a2 2 0 0 1 2 2v4H6z"/><path d="M8 4v9"/></symbol>
+  <symbol id="i-face" viewBox="0 0 24 24"> <circle cx="16.4" cy="5.8" r="2.2"/> <path d="M17 10.2c-.3 2.5-1.1 4.6-2 5.4h-4.1c-.9 0-1.6.5-2 1.3l-1.5 3.3"/> <path d="M3 8.8c2.2-1 4.8-1.3 7.8-.9M8.9 5.9l2 2-2.2 1.9"/> </symbol>
+  <symbol id="i-feet" viewBox="0 0 24 24"> <circle cx="16.4" cy="5.8" r="2.2"/> <path d="M17 10.2c-.3 2.5-1.1 4.6-2 5.4h-4.1c-.9 0-1.6.5-2 1.3l-1.5 3.3"/> <path d="M3.2 12.6c.4 1.8.9 3.6 1.5 5.1M2.6 16.3l2.2 1.7 1.6-2.3"/> </symbol>
+  <symbol id="i-glass" viewBox="0 0 24 24"> <circle cx="16.4" cy="5.8" r="2.2"/> <path d="M17 10.2c-.3 2.5-1.1 4.6-2 5.4h-4.1c-.9 0-1.6.5-2 1.3l-1.5 3.3"/> <path d="M9.6 9.8C8.3 7.5 6.8 5.8 4.8 4.4M4.8 7.3V4.3h3"/> </symbol>
+  <symbol id="i-facefeet" viewBox="0 0 24 24"> <circle cx="16.4" cy="5.8" r="2.2"/> <path d="M17 10.2c-.3 2.5-1.1 4.6-2 5.4h-4.1c-.9 0-1.6.5-2 1.3l-1.5 3.3"/> <path d="M3 8.8c2.2-1 4.8-1.3 7.8-.9M8.9 5.9l2 2-2.2 1.9"/> <path d="M3.2 12.6c.4 1.8.9 3.6 1.5 5.1M2.6 16.3l2.2 1.7 1.6-2.3"/> </symbol>
+  <symbol id="i-feetglass" viewBox="0 0 24 24"> <circle cx="16.4" cy="5.8" r="2.2"/> <path d="M17 10.2c-.3 2.5-1.1 4.6-2 5.4h-4.1c-.9 0-1.6.5-2 1.3l-1.5 3.3"/> <path d="M9.6 9.8C8.3 7.5 6.8 5.8 4.8 4.4M4.8 7.3V4.3h3"/> <path d="M3.2 12.6c.4 1.8.9 3.6 1.5 5.1M2.6 16.3l2.2 1.7 1.6-2.3"/> </symbol>
+  <symbol id="i-fan" viewBox="0 0 24 24"> <circle cx="12" cy="12" r="1.8"/> <path d="M12 10.2C11.8 6.4 13.7 3.2 16 3.5c1.9.3 2 2.9-.2 5.1-.9.9-2.2 1.5-3.2 1.8"/> <path d="M13.8 12c3.8-.2 7 1.7 6.7 4-.3 1.9-2.9 2-5.1-.2-.9-.9-1.5-2.2-1.8-3.2"/> <path d="M12 13.8c.2 3.8-1.7 7-4 6.7-1.9-.3-2-2.9.2-5.1.9-.9 2.2-1.5 3.2-1.8"/> <path d="M10.2 12c-3.8.2-7-1.7-6.7-4 .3-1.9 2.9-2 5.1.2.9.9 1.5 2.2 1.8 3.2"/> </symbol>
+  <symbol id="i-auto" viewBox="0 0 24 24"> <circle cx="12" cy="12" r="8.8"/> <path d="M8.8 15.8 12 7.8l3.2 8M9.9 13.4h4.2"/> </symbol>
+  <symbol id="i-recirc" viewBox="0 0 24 24"> <path d="M19.4 9.6A7.8 7.8 0 0 0 5.9 7.2L4.2 9.4"/> <path d="M4.1 5.6v3.9h3.9"/> <path d="M4.6 14.4a7.8 7.8 0 0 0 13.5 2.4l1.7-2.2"/> <path d="M19.9 18.4v-3.9H16"/> </symbol>
+  <symbol id="i-ac" viewBox="0 0 24 24"> <path d="M12.00 12.00L12.00 3.20M12.00 6.00L10.35 4.71M12.00 6.00L13.65 4.71M12.00 12.00L19.62 7.60M17.20 9.00L17.49 6.92M17.20 9.00L19.14 9.79M12.00 12.00L19.62 16.40M17.20 15.00L19.14 14.21M17.20 15.00L17.49 17.08M12.00 12.00L12.00 20.80M12.00 18.00L13.65 19.29M12.00 18.00L10.35 19.29M12.00 12.00L4.38 16.40M6.80 15.00L6.51 17.08M6.80 15.00L4.86 14.21M12.00 12.00L4.38 7.60M6.80 9.00L4.86 9.79M6.80 9.00L6.51 6.92"/> </symbol>
+  <symbol id="i-calib" viewBox="0 0 24 24"> <circle cx="12" cy="12" r="6.4"/> <circle cx="12" cy="12" r="1.2"/> <path d="M12 2.8v2.8M12 18.4v2.8M2.8 12h2.8M18.4 12h2.8"/> </symbol>
+  <symbol id="i-power" viewBox="0 0 24 24"> <path d="M12 3.4v7.2"/> <path d="M6.8 6.5a7.9 7.9 0 1 0 10.4 0"/> </symbol>
+  <symbol id="i-seat" viewBox="0 0 24 24"> <path d="M14.2 4.4h1.6a1 1 0 0 1 1 1v1.4a1 1 0 0 1-1 1h-1.6"/> <path d="M15.8 10.2c-.4 3.4-1.2 6.6-2.4 7.6H7.2a1.2 1.2 0 0 0 0 2.4h6.8c2.2 0 3.3-1.4 3.9-4.2l.8-5.8"/> </symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"> <path d="M12.2 3.2c.8 2.8 4.8 5.2 4.8 9.8a5 5 0 1 1-10 0c0-2.4 1.3-4.3 2.5-5.6-.1 1.4.6 2.3 1.4 2.3 1.2 0 1.6-1.6 1.3-3.6-.1-1-.2-2 0-2.9Z"/> </symbol>
+  <symbol id="i-vent" viewBox="0 0 24 24"> <path d="M16.2 4.6h1a1 1 0 0 1 1 1v1.2a1 1 0 0 1-1 1h-1"/> <path d="M17.2 10.4c-.3 3.2-1 6.2-2.1 7.2H9.8"/> <path d="M19.8 10.4c-.3 3.2-.9 6.6-1.8 7.8-.7 1-1.6 1.4-2.8 1.4"/> <path d="M3.2 9.6c1.5-.9 3 .9 4.5 0s3 .9 4.5 0"/> <path d="M3.2 13.8c1.5-.9 3 .9 4.5 0s3 .9 4.5 0"/> </symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24"> <path d="M9.4 3.4v3.8M14.6 3.4v3.8"/> <path d="M6.8 7.2h10.4v3.4a5.2 5.2 0 0 1-10.4 0Z"/> <path d="M12 15.8v2.4c0 1.6.9 2.4 2.4 2.4H16"/> </symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"> <rect x="3.2" y="7.6" width="17.6" height="11.4" rx="2.8"/> <path d="M7.2 7.6V5.8h2.6v1.8M14.2 7.6V5.8h2.6v1.8"/> <path d="M6.8 13.3h2.8M15.8 11.9v2.8M14.4 13.3h2.8"/> </symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"> <path d="M13.6 3.2 6.2 13h5.4l-1.2 7.8 7.4-9.8h-5.4Z"/> </symbol>
+  <symbol id="i-route" viewBox="0 0 24 24"> <circle cx="6.2" cy="18.2" r="2.1"/> <circle cx="17.8" cy="5.8" r="2.1"/> <path d="M8.3 18.2h4.2a3.1 3.1 0 0 0 0-6.2h-1a3.1 3.1 0 0 1 0-6.2h4.2"/> </symbol>
+  <symbol id="i-alarm" viewBox="0 0 24 24"> <circle cx="12" cy="13" r="6.8"/> <path d="M12 9.6V13l2.4 1.6"/> <path d="M4.6 5.6c.8-1 1.7-1.7 2.8-2.2M19.4 5.6c-.8-1-1.7-1.7-2.8-2.2"/> <path d="M7.4 18.4l-1.6 1.8M16.6 18.4l1.6 1.8"/> </symbol>
+  <symbol id="i-signal" viewBox="0 0 24 24"> <path d="M4.8 19.6v-2.6M9.6 19.6v-6.2M14.4 19.6V9.6M19.2 19.6V5.4"/> </symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"> <path d="M9.99 5.50 L10.21 3.18 L13.79 3.18 L14.01 5.50 L16.62 7.01 L18.74 6.04 L20.53 9.14 L18.63 10.49 L18.63 13.51 L20.53 14.86 L18.74 17.96 L16.62 16.99 L14.01 18.50 L13.79 20.82 L10.21 20.82 L9.99 18.50 L7.38 16.99 L5.26 17.96 L3.47 14.86 L5.37 13.51 L5.37 10.49 L3.47 9.14 L5.26 6.04 L7.38 7.01 Z"/> <circle cx="12" cy="12" r="3.3"/> </symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"> <path d="M19.4 12H5.2M10.4 6.8 5.2 12l5.2 5.2"/> </symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"> <path d="M9.6 6.2 15.4 12l-5.8 5.8"/> </symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"> <path d="M6.6 6.6 17.4 17.4M17.4 6.6 6.6 17.4"/> </symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"> <path d="M5 12.6 9.8 17.2 19 7"/> </symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"> <path d="M3 12c2.2-4 5.2-5.8 9-5.8s6.8 1.8 9 5.8c-2.2 4-5.2 5.8-9 5.8S5.2 16 3 12Z"/> <circle cx="12" cy="12" r="2.5"/> </symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"> <path d="M4.6 7.2h14.8M4.6 12h14.8M4.6 16.8h14.8"/> </symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"> <path d="M4.8 6.8h14.4"/> <path d="M9.6 6.8V4.8a1.2 1.2 0 0 1 1.2-1.2h2.4a1.2 1.2 0 0 1 1.2 1.2v2"/> <path d="M7 6.8l.8 11.8a1.8 1.8 0 0 0 1.8 1.6h4.8a1.8 1.8 0 0 0 1.8-1.6L17 6.8"/> <path d="M10.4 11v5.2M14.4 11v5.2"/> </symbol>
   <symbol id="i-car" viewBox="0 0 24 24"><path d="M4 16V9l2-4h12l2 4v7M4 16h16v3H4zM7 12h10"/><circle cx="7.5" cy="18.5" r="1.5"/><circle cx="16.5" cy="18.5" r="1.5"/></symbol>
-  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6z"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 4h6l1 3H8zM6.5 7l1 13h9l1-13M10 11v5M14 11v5"/></symbol>
-  <symbol id="i-menu" viewBox="0 0 24 24"><rect x="4" y="4" width="6.6" height="6.6" rx="2.1"/><rect x="13.4" y="4" width="6.6" height="6.6" rx="2.1"/><rect x="4" y="13.4" width="6.6" height="6.6" rx="2.1"/><rect x="13.4" y="13.4" width="6.6" height="6.6" rx="2.1"/></symbol>
-  <symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/><path d="M8.6 18H14a3.5 3.5 0 0 0 0-7h-4a3.5 3.5 0 0 1 0-7h5.4"/></symbol>
-  <symbol id="i-battery" viewBox="0 0 24 24"><rect x="3" y="7" width="16" height="10" rx="2.5"/><path d="M21 10v4"/><path d="M6.5 10.5v3M9.5 10.5v3M12.5 10.5v3"/></symbol>
-  <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol>
-  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6z"/><circle cx="12" cy="12" r="2.6"/></symbol>
-  <symbol id="i-face" viewBox="0 0 24 24"><circle cx="12.5" cy="8" r="3.4"/><path d="M6 20c1-4 3.4-6 6.5-6s5.5 2 6.5 6"/><path d="M2.5 6h3M2.5 10h2.5"/></symbol>
-  <symbol id="i-feet" viewBox="0 0 24 24"><rect x="4.5" y="12.5" width="5.4" height="8" rx="2.4"/><rect x="14" y="12.5" width="5.4" height="8" rx="2.4"/><path d="M5 3v4M10 3.5v4M15 3.5v4M20 3v4"/><path d="M5 7l-1.4-1.4M5 7l1.4-1.4M15 7l-1.4-1.4M15 7l1.4-1.4M10 7l-1.4-1.4M10 7l1.4-1.4M20 7l-1.4-1.4M20 7l1.4-1.4"/></symbol>
-  <symbol id="i-glass" viewBox="0 0 24 24"><path d="M5 8.5h14l-2.4 5H7.4z"/><path d="M8 20.5v-4M12 20.5v-5M16 20.5v-4"/><path d="M8 16.5l-1.3 1.3M8 16.5l1.3 1.3"/></symbol>
-  <symbol id="i-facefeet" viewBox="0 0 24 24"><circle cx="12" cy="6" r="3"/><rect x="6.6" y="14" width="4.4" height="6.4" rx="2"/><rect x="13" y="14" width="4.4" height="6.4" rx="2"/><path d="M12 9.6v3.2"/></symbol>
 </svg>
 
 <div class="app" id="app">
@@ -127,11 +135,11 @@
       </div>
 
       <div class="flow-chips" id="flowChips" role="group" aria-label="Направление обдува">
-        <button type="button" data-flow="face"><i>🧑</i><span>Лицо</span></button>
-        <button type="button" data-flow="feet"><i>🦶</i><span>Ноги</span></button>
-        <button type="button" data-flow="glass"><i>🪟</i><span>Стекло</span></button>
-        <button type="button" data-flow="face_feet"><i>🚶</i><span>Лицо+ноги</span></button>
-        <button type="button" data-flow="feet_glass"><i>🪟</i><span>Ноги+стекло</span></button>
+        <button type="button" data-flow="face" aria-label="Направление обдува: Лицо"><svg class="ic" aria-hidden="true"><use href="#i-face"/></svg></button>
+        <button type="button" data-flow="feet" aria-label="Направление обдува: Ноги"><svg class="ic" aria-hidden="true"><use href="#i-feet"/></svg></button>
+        <button type="button" data-flow="glass" aria-label="Направление обдува: Стекло"><svg class="ic" aria-hidden="true"><use href="#i-glass"/></svg></button>
+        <button type="button" data-flow="face_feet" aria-label="Направление обдува: Лицо+ноги"><svg class="ic" aria-hidden="true"><use href="#i-facefeet"/></svg></button>
+        <button type="button" data-flow="feet_glass" aria-label="Направление обдува: Ноги+стекло"><svg class="ic" aria-hidden="true"><use href="#i-feetglass"/></svg></button>
       </div>
 
       </div></section>
@@ -145,19 +153,19 @@
             <div class="level-btns" id="panelHeatLevels"></div>
           </div>
           <div class="seat-row">
-            <span class="seat-label"><svg class="ic vent"><use href="#i-snow"/></svg>Вентиляция</span>
+            <span class="seat-label"><svg class="ic vent"><use href="#i-vent"/></svg>Вентиляция</span>
             <div class="level-btns" id="panelVentLevels"></div>
           </div>
         </div>
       </div>
 
       <div class="quick-actions">
-        <button type="button" id="quickHeat" aria-pressed="false"><span class="quick-icon" aria-hidden="true">🔥</span><span>Прогрев</span><small>26° · обдув 8 · ноги+стекло<br>A/C выкл · подогрев 2</small></button>
-        <button type="button" id="quickSnow" aria-pressed="false"><span class="quick-icon" aria-hidden="true">❄️</span><span>Снежинка</span><small>16° · в лицо · обдув 8<br>A/C вкл · рециркуляция</small></button>
+        <button type="button" id="quickHeat" aria-pressed="false"><svg class="ic quick-icon" aria-hidden="true"><use href="#i-flame"/></svg><span>Прогрев</span><small>26° · обдув 8 · ноги+стекло<br>A/C выкл · подогрев 2</small></button>
+        <button type="button" id="quickSnow" aria-pressed="false"><svg class="ic quick-icon" aria-hidden="true"><use href="#i-ac"/></svg><span>Снежинка</span><small>16° · в лицо · обдув 8<br>A/C вкл · рециркуляция</small></button>
       </div>
 
       <button type="button" class="next-preheat" id="nextPreheat">⏰ Прогрев: нет расписания</button>
-      <button type="button" class="calib-open" id="calibOpen">🎯 Калибровка обдува</button>
+      <button type="button" class="calib-open" id="calibOpen"><svg class="ic" aria-hidden="true"><use href="#i-calib"/></svg><span>Калибровка обдува</span></button>
       <section class="battery-card" aria-label="Батареи автомобиля">
       <div class="bat" id="batLvTile">
         <div class="bat-top"><svg class="ic"><use href="#i-battery"/></svg><span>АКБ 12 В</span></div>
@@ -341,19 +349,12 @@
               <input type="text" id="chargeTariffName" placeholder="Домашний" autocomplete="off" maxlength="80">
             </label>
             <label class="field">
-              <span>Цена за единицу</span>
-              <select id="chargeTariffUnit" aria-label="Единица тарифа">
-                <option value="kwh">1 кВт·ч</option>
-                <option value="min">1 минуту</option>
-              </select>
-            </label>
-            <label class="field">
-              <span>Цена, <span class="byn-sign" role="img" aria-label="белорусский рубль"></span></span>
+              <span>Цена за 1 кВт·ч, <span class="byn-sign" role="img" aria-label="белорусский рубль"></span></span>
               <input type="text" id="chargeTariffPrice" inputmode="decimal" placeholder="0,73" autocomplete="off" spellcheck="false">
             </label>
             <button type="button" class="wide ghost" id="chargeTariffAdd">Добавить тариф</button>
           </div>
-          <p class="field-note">Нажмите на зарядку в истории, чтобы выбрать тариф и исправить кВт·ч или сумму. Тариф за минуту считает сумму по длительности зарядки. Потери считаются по разнице заряда ВВ-батареи и исправленным кВт·ч: свежие правки важнее старых.</p>
+          <p class="field-note">Нажмите на зарядку в истории, чтобы выбрать тариф и исправить кВт·ч или сумму. Потери считаются по разнице заряда ВВ-батареи и исправленным кВт·ч: свежие правки важнее старых.</p>
           <p class="form-status" id="chargeTariffStatus" role="status" aria-live="polite"></p>
         </div>
       </section>
@@ -690,7 +691,7 @@
     <section class="about-hero" aria-labelledby="aboutName">
       <p class="about-kicker">Климат автомобиля</p>
       <h2 class="about-name" id="aboutName">BoxButler</h2>
-      <p class="about-version">Версия <b id="aboutVersion">1.38.5</b></p>
+      <p class="about-version">Версия <b id="aboutVersion">1.39.5</b></p>
       <p class="about-note">Управление климатом Dongfeng Box через DF Box Связь и Telegram-релей: салон, экран ГУ, сценарии «Прогрев» и «Снежинка», поездки и зарядки.</p>
     </section>
     <h2 class="section-title">Совместимость</h2>
@@ -812,7 +813,7 @@
   <header class="charge-tariff-dialog-head">
     <div>
       <h2 id="chargeTariffDialogTitle">Выберите тариф</h2>
-      <p>Цена указана за 1 кВт·ч или 1 минуту</p>
+      <p>Цена указана за 1 кВт·ч</p>
     </div>
     <button type="button" class="icon-btn" id="chargeTariffDialogClose" aria-label="Закрыть выбор тарифа">
       <svg class="ic"><use href="#i-close"/></svg>

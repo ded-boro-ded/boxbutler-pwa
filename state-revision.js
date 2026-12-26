@@ -39,12 +39,23 @@ export function createLocalRevision() {
  * Поэтому после каждого успешного sendMessage запрещаем запросы статуса на
  * settleMs. Более поздняя отправка продлевает паузу.
  */
-export function createStatusSettleGate(settleMs) {
+export function createStatusSettleGate(settleMs, { perCommandMs = 0, maxExtraMs = 0 } = {}) {
   const delay = Math.max(0, Number(settleMs) || 0);
+  const extraPer = Math.max(0, Number(perCommandMs) || 0);
+  const extraMax = Math.max(0, Number(maxExtraMs) || 0);
   let readyAt = 0;
   return {
-    noteCommandSent(now = Date.now()) {
-      readyAt = Math.max(readyAt, now + delay);
+    /**
+     * @param {number} [now]
+     * @param {number} [burstSize] сколько команд уже отправлено в этой серии
+     *   (1 — одиночная команда). ГУ применяет climate.set последовательно по
+     *   ~2,5 с, поэтому 5 команд из выбора «Стекло» (auto off + flow + auto off
+     *   + flow + fan 8) ещё идут несколько секунд после последней отправки.
+     */
+    noteCommandSent(now = Date.now(), burstSize = 1) {
+      const count = Math.max(1, Math.floor(Number(burstSize) || 1));
+      const extra = Math.min(extraMax, (count - 1) * extraPer);
+      readyAt = Math.max(readyAt, now + delay + extra);
     },
     allows(now = Date.now()) {
       return now >= readyAt;
