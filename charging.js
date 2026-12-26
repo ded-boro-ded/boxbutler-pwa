@@ -336,10 +336,35 @@ export function chargeHistory(book) {
         startSoc: clean.active.startSoc,
         endSoc: clean.active.endSoc,
         odo: clean.active.odo,
+        maxAt: clean.active.maxAt,
       }
       : null,
     sessions: clean.sessions.map((session) => ({ ...session })),
   };
+}
+
+/**
+ * Что сохранить в chargeFacts после кнопки «Сохранить» в редакторе зарядки.
+ * Тариф сохраняем всегда. Ручные кВт·ч/сумму — только если оператор их
+ * действительно вводил: иначе автоматический расчёт замораживался бы на
+ * текущем SOC (для идущей зарядки это давало неверную итоговую сумму).
+ */
+export function chargeFactForSave({
+  tariffId,
+  manual = false,
+  manualKwh,
+  manualAmount,
+  kwh,
+  amount,
+} = {}) {
+  const fact = { tariffId: String(tariffId || "") };
+  const saveKwh = manualKwh === undefined ? manual : Boolean(manualKwh);
+  const saveAmount = manualAmount === undefined ? manual : Boolean(manualAmount);
+  if (saveKwh && Number.isFinite(Number(kwh)) && Number(kwh) > 0) fact.kwh = Number(kwh);
+  if (saveAmount && Number.isFinite(Number(amount)) && Number(amount) >= 0) {
+    fact.amount = Number(amount);
+  }
+  return fact;
 }
 
 /**

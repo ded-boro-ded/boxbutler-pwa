@@ -341,12 +341,19 @@
               <input type="text" id="chargeTariffName" placeholder="Домашний" autocomplete="off" maxlength="80">
             </label>
             <label class="field">
-              <span>Цена за 1 кВт·ч, <span class="byn-sign" role="img" aria-label="белорусский рубль"></span></span>
+              <span>Цена за единицу</span>
+              <select id="chargeTariffUnit" aria-label="Единица тарифа">
+                <option value="kwh">1 кВт·ч</option>
+                <option value="min">1 минуту</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Цена, <span class="byn-sign" role="img" aria-label="белорусский рубль"></span></span>
               <input type="text" id="chargeTariffPrice" inputmode="decimal" placeholder="0,73" autocomplete="off" spellcheck="false">
             </label>
             <button type="button" class="wide ghost" id="chargeTariffAdd">Добавить тариф</button>
           </div>
-          <p class="field-note">Нажмите на зарядку в истории, чтобы выбрать тариф и исправить кВт·ч или сумму. Потери считаются по разнице заряда ВВ-батареи и исправленным кВт·ч: свежие правки важнее старых.</p>
+          <p class="field-note">Нажмите на зарядку в истории, чтобы выбрать тариф и исправить кВт·ч или сумму. Тариф за минуту считает сумму по длительности зарядки. Потери считаются по разнице заряда ВВ-батареи и исправленным кВт·ч: свежие правки важнее старых.</p>
           <p class="form-status" id="chargeTariffStatus" role="status" aria-live="polite"></p>
         </div>
       </section>
@@ -683,7 +690,7 @@
     <section class="about-hero" aria-labelledby="aboutName">
       <p class="about-kicker">Климат автомобиля</p>
       <h2 class="about-name" id="aboutName">BoxButler</h2>
-      <p class="about-version">Версия <b id="aboutVersion">1.38.4</b></p>
+      <p class="about-version">Версия <b id="aboutVersion">1.38.5</b></p>
       <p class="about-note">Управление климатом Dongfeng Box через DF Box Связь и Telegram-релей: салон, экран ГУ, сценарии «Прогрев» и «Снежинка», поездки и зарядки.</p>
     </section>
     <h2 class="section-title">Совместимость</h2>
@@ -797,7 +804,7 @@
       <svg class="ic" aria-hidden="true"><use href="#i-trash"/></svg>
       <span>Очистить историю</span>
     </button>
-    <p class="charges-note">История копится за всё время. Зарядки ведёт ГУ по росту заряда ВВ-батареи на стоянке; BoxButler запрашивает их через Telegram. Если ГУ спит или нет связи, новых наблюдений нет.</p>
+    <p class="charges-note">История копится за всё время. Зарядки ведёт ГУ по росту заряда ВВ-батареи на стоянке; BoxButler запрашивает их через Telegram. Координаты авто приходят с ГУ; станции — из локального снимка OpenStreetMap. Сумма — оценка, а не счёт оператора.</p>
   </div>
 </section>
 
@@ -805,13 +812,33 @@
   <header class="charge-tariff-dialog-head">
     <div>
       <h2 id="chargeTariffDialogTitle">Выберите тариф</h2>
-      <p>Цена указана за 1 кВт·ч</p>
+      <p>Цена указана за 1 кВт·ч или 1 минуту</p>
     </div>
     <button type="button" class="icon-btn" id="chargeTariffDialogClose" aria-label="Закрыть выбор тарифа">
       <svg class="ic"><use href="#i-close"/></svg>
     </button>
   </header>
   <div class="charge-tariff-options" id="chargeTariffDialogList"></div>
+</dialog>
+
+<dialog class="charge-station-dialog" id="chargeStationDialog" aria-labelledby="chargeStationDialogTitle">
+  <header class="charge-station-dialog-head">
+    <div>
+      <h2 id="chargeStationDialogTitle">Станция рядом</h2>
+      <p id="chargeStationDialogWhere"></p>
+    </div>
+    <button type="button" class="icon-btn" id="chargeStationDialogClose" aria-label="Закрыть выбор станции">
+      <svg class="ic"><use href="#i-close"/></svg>
+    </button>
+  </header>
+  <div class="charge-station-dialog-body">
+    <p class="charge-station-dialog-note" id="chargeStationDialogNote"></p>
+    <p class="charge-station-dialog-status" id="chargeStationDialogStatus" role="status" aria-live="polite"></p>
+    <div class="charge-station-options" id="chargeStationDialogList"></div>
+    <button type="button" class="charge-station-clear" id="chargeStationDialogClear" hidden>Убрать станцию у этой зарядки</button>
+    <a class="charge-station-external" id="chargeStationExternal" href="https://web.2chargers.net/" target="_blank" rel="noopener noreferrer">Открыть карту 2Chargers ↗</a>
+    <p class="charge-station-dialog-foot">2Chargers может запросить вход. BoxButler не получает логин, пароль или сессию сайта. Станции: <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© участники OpenStreetMap</a>, <a href="https://opendatacommons.org/licenses/odbl/1-0/" target="_blank" rel="noopener noreferrer">ODbL 1.0</a>; снимок может быть неполным.</p>
+  </div>
 </dialog>
 
 <dialog class="car-off-dialog" id="carOffDialog" aria-modal="true" aria-labelledby="carOffTitle" aria-describedby="carOffText">

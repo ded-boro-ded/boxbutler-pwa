@@ -69,6 +69,7 @@ import {
   CHARGE_DEFAULT_CAPACITY_KWH,
   CHARGE_DEFAULT_LOSS_PCT,
   chargeEnergyEstimate,
+  chargeFactForSave,
   chargeGridEnergyEstimate,
   chargeHistory,
   chargeLearnedLossPct,
@@ -76,6 +77,18 @@ import {
   normalizeChargeBook,
   observeCharge,
 } from "./charging.js";
+import {
+  STATION_SEARCH_RADIUS_M,
+  autoOperatorPlan,
+  chargeMinuteCost,
+  chargeSessionDurationMs,
+  formatChargeDuration,
+  nearbyStations,
+  normalizeStation,
+  normalizeStationCatalog,
+  pickAutoStation,
+  stationTariffAdvice,
+} from "./charging-stations.js";
 import { TelegramBot, createNativeFetch, maskToken, normalizeBotName, verifyBot } from "./bot.js";
 import {
   LINK_CHECK_MIN_DFBOX_APP,
@@ -172,6 +185,7 @@ const K = {
   chargeCostPrice: "butler.chargeCost.price",
   chargeTariffs: "butler.chargeCost.tariffs",
   chargeFacts: "butler.chargeFacts",
+  chargePlaces: "butler.chargePlaces",
   chargeTotalsPeriod: "butler.chargeTotalsPeriod",
   botLog: "butler.botlog",
 };
@@ -241,7 +255,7 @@ function normalizeChargeTariffs(raw) {
     const price = chargePriceValue(item.price);
     if (!id || !name || price === null || seen.has(id)) continue;
     seen.add(id);
-    out.push({ id, name, price });
+    out.push({ id, name, price, unit: item.unit === "min" ? "min" : "kwh" });
   }
   return out;
 }
@@ -272,10 +286,13 @@ function normalizeChargeFacts(raw) {
     const fact = {};
     const tariffId = String(item.tariffId || "").trim().slice(0, 120);
     if (tariffId) fact.tariffId = tariffId;
-    const kwh = Number(String(item.kwh === null || item.kwh === undefined ? "" : item.kwh).replace(",", "."));
-    if (Number.isFinite(kwh) && kwh > 0) fact.kwh = kwh;
-    const amount = Number(String(item.amount === null || item.amount === undefined ? "" : item.amount).replace(",", "."));
-    if (Number.isFinite(amount) && amount >= 0) fact.amount = amount;
+    const kwhText = String(item.kwh === null || item.kwh === undefined ? "" : item.kwh).trim();
+    const kwh = Number(kwhText.replace(",", "."));
+    if (kwhText !== "" && Number.isFinite(kwh) && kwh > 0) fact.kwh = kwh;
+    const amountText = String(item.amount === null || item.amount === undefined ? "" : item.amount).trim();
+    const amount = Number(amountText.replace(",", "."));
+    if (amountText !== "" && Number.isFinite(amount) && amount >= 0) fact.amount = amount;
+    if (fact.tariffId && item.auto === true) fact.auto = true;
     if (Object.keys(fact).length) out[String(startedAt)] = fact;
   }
   return out;
@@ -476,7 +493,7 @@ const settings = {
       // стоимость не исчезла после появления списка тарифов.
       const legacyPrice = chargePriceValue(safeGet(K.chargeCostPrice));
       if (legacyPrice !== null) {
-        tariffs = [{ id: "tariff-legacy", name: "Мой тариф", price: legacyPrice }];
+        tariffs = [{ id: "tariff-legacy", name: "Мой тариф", price: legacyPrice, unit: "kwh" }];
         safeSet(K.chargeTariffs, JSON.stringify(tariffs));
         safeRemove(K.chargeCostPrice);
       }
@@ -954,7 +971,7 @@ function renderChargeTariffSettings() {
     nameRow.append(name);
     const price = document.createElement("span");
     price.className = "charge-tariff-price";
-    price.append(`${chargeNumberLabel(tariff.price)} `, chargeCurrencySign(), "/кВт·ч");
+    appendChargeTariffPrice(price, tariff.price, chargeTariffUnitShort(tariff));
     const learned = chargeLearnedLossForTariff(tariff.id);
     const loss = document.createElement("small");
     loss.className = "charge-tariff-loss";
@@ -1059,6 +1076,16 @@ let tripsView = "current";
 let tripsArchiveMonth = "";
 let chargingBook = normalizeChargeBook(null);
 let chargeFacts = {};
+let chargePlaces = {};
+let chargingCatalog = null;
+let chargingCatalogStatus = "idle";
+let chargingCatalogError = "";
+let chargingCatalogPromise = null;
+let chargeStationDialogSession = null;
+let chargeStationDialogPoint = null;
+let chargeStationDialogPointAt = 0;
+let chargeStationDialogCandidates = [];
+let chargePlacesReconciling = false;
 let chargeTotalsPeriod = "all";
 let chargesOpen = false;
 let relayChargesRequestIds = [];
@@ -1325,6 +1352,7 @@ function applyRelayStatus(status) {
     relayLastKnownTarget = status.target;
   }
   if (status.location) recordRelayLocation(status.location);
+  reconcileChargePlaces();
   const next = { ...climate };
   let changed = false;
   const set = (key, value) => {
@@ -2132,7 +2160,7 @@ function openChargeTariffDialog(tariffs, selectedId, onPick) {
     optionName.textContent = tariff.name;
     const optionPrice = document.createElement("span");
     optionPrice.className = "charge-tariff-option-price";
-    optionPrice.append(`${chargeNumberLabel(tariff.price)} `, chargeCurrencySign(), "/кВт·ч");
+    appendChargeTariffPrice(optionPrice, tariff.price, chargeTariffUnitShort(tariff));
     option.append(optionName, optionPrice);
     option.addEventListener("click", () => {
       onPick(tariff);
@@ -2181,34 +2209,639 @@ function chargeLearnedLossForTariff(tariffId) {
   return { pct: chargeLearnedLossPct(samples), count: samples.length };
 }
 
+/* ------------------------------------------- место, станция и оператор */
+
+function chargeSessionEntries() {
+  const entries = chargingBook.sessions.slice();
+  if (chargingBook.active) entries.unshift(chargingBook.active);
+  return entries;
+}
+
+function chargePlaceKey(session) {
+  const at = Number(session && session.startedAt);
+  return Number.isSafeInteger(at) && at > 0 ? String(at) : "";
+}
+
+function chargePlaceForSession(session) {
+  const key = chargePlaceKey(session);
+  return key && chargePlaces[key] ? chargePlaces[key] : null;
+}
+
+function normalizeStoredChargeStation(raw) {
+  const station = normalizeStation(raw);
+  if (!station) return null;
+  const distance = Number(raw && raw.distanceM);
+  station.distanceM = Number.isFinite(distance) && distance >= 0 ? Math.round(distance) : null;
+  station.how = raw && raw.how === "auto" ? "auto" : "manual";
+  return station;
+}
+
+function normalizeChargePlaces(raw) {
+  let value = raw;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return {};
+    }
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+  const out = {};
+  for (const [key, item] of Object.entries(value)) {
+    const startedAt = Number(key);
+    if (!Number.isSafeInteger(startedAt) || startedAt <= 0) continue;
+    if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+    const lat = Number(item.lat);
+    const lon = Number(item.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) continue;
+    const at = Number(item.at);
+    const odo = Number(item.odo);
+    out[String(startedAt)] = {
+      lat,
+      lon,
+      at: Number.isFinite(at) && at > 0 ? Math.trunc(at) : startedAt,
+      odo: Number.isInteger(odo) && odo >= 0 ? odo : null,
+      source: item.source === "manual" ? "manual" : "gu-odo",
+      noAuto: item.noAuto === true,
+      station: normalizeStoredChargeStation(item.station),
+    };
+  }
+  return out;
+}
+
+function restoreChargePlaces() {
+  chargePlaces = normalizeChargePlaces(safeGet(K.chargePlaces));
+}
+
+function persistChargePlaces() {
+  if (Object.keys(chargePlaces).length) safeSet(K.chargePlaces, JSON.stringify(chargePlaces));
+  else safeRemove(K.chargePlaces);
+}
+
+function captureChargePlaceForSession(session) {
+  const key = chargePlaceKey(session);
+  if (!key || chargePlaces[key] || !relayLocation) return false;
+  // Привязываем координаты, только если одометр совпадает с пробегом на старте
+  // зарядки: машина не двигалась, значит последняя точка ГУ — то же место.
+  const startOdo = Number(session.odo);
+  if (!Number.isInteger(startOdo) || startOdo < 0) return false;
+  if (!Number.isInteger(Number(relayOdo)) || Number(relayOdo) !== startOdo) return false;
+  const lat = Number(relayLocation.lat);
+  const lon = Number(relayLocation.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false;
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 180 || (lat === 0 && lon === 0)) return false;
+  chargePlaces[key] = {
+    lat,
+    lon,
+    at: relayLocationAt > 0 ? relayLocationAt : Date.now(),
+    odo: startOdo,
+    source: "gu-odo",
+    noAuto: false,
+    station: null,
+  };
+  return true;
+}
+
+function chargeDistanceText(distanceM) {
+  const meters = Number(distanceM);
+  if (!Number.isFinite(meters) || meters < 0) return "";
+  if (meters < 1000) return `${Math.round(meters)} м`;
+  return `${chargeNumberLabel(meters / 1000, 1)} км`;
+}
+
+function chargeStationConnectorsText(station) {
+  const parts = [];
+  for (const connector of Array.isArray(station && station.connectors) ? station.connectors : []) {
+    const count = Number(connector.count);
+    parts.push(Number.isFinite(count) && count > 1 ? `${connector.label} ×${count}` : connector.label);
+  }
+  if (station && Number(station.maxPowerKw) > 0) parts.push(`до ${chargeNumberLabel(station.maxPowerKw, 0)} кВт`);
+  return parts.length ? parts.join(" · ") : "Разъёмы не указаны в OSM";
+}
+
+function chargeTariffUnitShort(tariff) {
+  return tariff && tariff.unit === "min" ? "мин" : "кВт·ч";
+}
+
+function appendChargeTariffPrice(target, price, unit, withUnit = true) {
+  target.append(`${chargeNumberLabel(price)} `, chargeCurrencySign());
+  if (withUnit) target.append(`/${unit === "min" || unit === "мин" ? "мин" : "кВт·ч"}`);
+}
+
+function loadChargingCatalog() {
+  if (chargingCatalogStatus === "ready" && chargingCatalog) return Promise.resolve(chargingCatalog);
+  if (chargingCatalogPromise) return chargingCatalogPromise;
+  chargingCatalogStatus = "loading";
+  chargingCatalogError = "";
+  renderChargeStationDialog();
+  chargingCatalogPromise = fetch("./charging-stations-by.json")
+    .then((response) => {
+      if (!response.ok) throw new Error(`каталог станций: HTTP ${response.status}`);
+      return response.json();
+    })
+    .then((raw) => {
+      const catalog = normalizeStationCatalog(raw);
+      if (!catalog || !catalog.stations.length) throw new Error("каталог станций пуст");
+      chargingCatalog = catalog;
+      chargingCatalogStatus = "ready";
+      chargingCatalogError = "";
+      chargingCatalogPromise = null;
+      reconcileChargePlaces();
+      renderChargeStationDialog();
+      if (chargesOpen) renderChargeHistory();
+      return catalog;
+    })
+    .catch((error) => {
+      chargingCatalogStatus = "error";
+      chargingCatalogError = String(error && error.message ? error.message : error);
+      chargingCatalogPromise = null;
+      renderChargeStationDialog();
+      renderChargeHistory();
+      return null;
+    });
+  return chargingCatalogPromise;
+}
+
+function clearAutoChargeTariff(session) {
+  const key = chargePlaceKey(session);
+  const fact = chargeFacts[key];
+  if (!fact || fact.auto !== true) return false;
+  const next = { ...fact };
+  delete next.tariffId;
+  delete next.auto;
+  if (Object.keys(next).length) chargeFacts[key] = next;
+  else delete chargeFacts[key];
+  safeSet(K.chargeFacts, JSON.stringify(chargeFacts));
+  return true;
+}
+
+function applyOperatorChargeTariff(session, plan, { silent = false } = {}) {
+  if (!session || !plan || !Number.isFinite(Number(plan.price)) || Number(plan.price) < 0) return false;
+  const unit = plan.unit === "min" ? "min" : "kwh";
+  const name = String(plan.name || "").trim().slice(0, 80);
+  if (!name) return false;
+  let tariff = settings.chargeCost.tariffs.find(
+    (item) => item.name === name && item.unit === unit && Number(item.price) === Number(plan.price)
+  );
+  if (!tariff) {
+    const used = new Set(settings.chargeCost.tariffs.map((item) => item.id));
+    tariff = { id: newChargeTariffId(used), name, price: Number(plan.price), unit };
+    settings.chargeCost.tariffs.push(tariff);
+    saveSettings();
+    applyChargeCostSettingsUI();
+  }
+  const key = chargePlaceKey(session);
+  if (!key) return false;
+  chargeFacts[key] = { ...(chargeFacts[key] || {}), tariffId: tariff.id, auto: true };
+  safeSet(K.chargeFacts, JSON.stringify(chargeFacts));
+  renderChargeHistory();
+  renderChargeTariffSettings();
+  if (!silent) toast(`Сумма рассчитана по тарифу «${tariff.name}» — справочно`);
+  return true;
+}
+
+function maybeApplyOperatorChargeTariff(session) {
+  if (!settings.chargeCost.enabled) return false;
+  const place = chargePlaceForSession(session);
+  const planStation = place && place.station;
+  if (!planStation) return false;
+  const plan = autoOperatorPlan(planStation);
+  if (!plan) return false;
+  const key = chargePlaceKey(session);
+  const fact = chargeFacts[key];
+  if (fact && fact.tariffId && fact.auto !== true) return false;
+  const current = fact && fact.tariffId ? chargeTariffById(fact.tariffId) : null;
+  if (fact && fact.auto === true && !current) return false;
+  if (
+    fact && fact.auto === true && current
+    && current.name === plan.name
+    && current.unit === plan.unit
+    && Number(current.price) === Number(plan.price)
+  ) return false;
+  return applyOperatorChargeTariff(session, plan, { silent: true });
+}
+
+function reconcileChargePlaces() {
+  if (chargePlacesReconciling) return;
+  chargePlacesReconciling = true;
+  let placesChanged = false;
+  let factsChanged = false;
+  try {
+    const liveKeys = new Set(chargeSessionEntries().map(chargePlaceKey).filter(Boolean));
+    for (const key of Object.keys(chargePlaces)) {
+      if (!liveKeys.has(key)) {
+        delete chargePlaces[key];
+        placesChanged = true;
+      }
+    }
+    for (const session of chargeSessionEntries()) {
+      const key = chargePlaceKey(session);
+      if (!key) continue;
+      if (!chargePlaces[key] && captureChargePlaceForSession(session)) placesChanged = true;
+      const place = chargePlaces[key];
+      if (!place) continue;
+      if (!place.station && !place.noAuto && chargingCatalogStatus === "ready" && chargingCatalog) {
+        const match = pickAutoStation(chargingCatalog.stations, place);
+        if (match) {
+          place.station = normalizeStoredChargeStation({ ...match, how: "auto" });
+          placesChanged = true;
+        }
+      }
+      if (place.station && maybeApplyOperatorChargeTariff(session)) factsChanged = true;
+    }
+    if (placesChanged) persistChargePlaces();
+  } finally {
+    chargePlacesReconciling = false;
+  }
+  if (factsChanged) renderChargeTariffSettings();
+  if ((placesChanged || factsChanged) && chargesOpen) renderChargeHistory();
+}
+
+function chargeStationDialogWhereText() {
+  if (!chargeStationDialogPoint) return "Координаты авто ещё не получены с ГУ.";
+  const lat = Number(chargeStationDialogPoint.lat);
+  const lon = Number(chargeStationDialogPoint.lon);
+  const when = chargeStationDialogPointAt > 0 ? chargeSyncTimeLabel(chargeStationDialogPointAt) : "";
+  return `Координаты ГУ: ${lat.toFixed(5)}, ${lon.toFixed(5)}${when ? ` · ${when}` : ""}`;
+}
+
+function renderChargeStationDialog() {
+  const dialog = $("#chargeStationDialog");
+  if (!dialog) return;
+  const where = $("#chargeStationDialogWhere");
+  if (where) where.textContent = chargeStationDialogWhereText();
+  const note = $("#chargeStationDialogNote");
+  if (note) {
+    if (!chargeStationDialogPoint) {
+      note.textContent = "Откройте «Состояние авто», когда ГУ на связи: координаты придут в /status. Пока можно открыть карту 2Chargers в браузере.";
+    } else if (
+      chargeStationDialogSession
+      && chargePlaceForSession(chargeStationDialogSession)
+      && chargePlaceForSession(chargeStationDialogSession).source === "gu-odo"
+    ) {
+      note.textContent = "Место зарядки определено по координатам ГУ: одометр на старте совпал с последним пробегом авто.";
+    } else {
+      note.textContent = "Для этой зарядки координаты выбраны вручную или по последнему месту авто. Проверьте, что станция та самая.";
+    }
+  }
+  const status = $("#chargeStationDialogStatus");
+  const list = $("#chargeStationDialogList");
+  if (!status || !list) return;
+  list.replaceChildren();
+  chargeStationDialogCandidates = [];
+  const selectedId = chargeStationDialogSession
+    ? (chargePlaceForSession(chargeStationDialogSession)?.station?.id || "")
+    : "";
+  const clearButton = $("#chargeStationDialogClear");
+  if (clearButton) clearButton.hidden = !selectedId;
+  if (!chargeStationDialogPoint) {
+    status.textContent = "Нет координат для поиска станций.";
+    status.className = "charge-station-dialog-status";
+    return;
+  }
+  if (chargingCatalogStatus === "loading" || chargingCatalogStatus === "idle") {
+    status.textContent = "Загружаю каталог станций…";
+    status.className = "charge-station-dialog-status busy";
+    return;
+  }
+  if (chargingCatalogStatus === "error" || !chargingCatalog) {
+    status.textContent = "Не удалось загрузить каталог станций. Можно открыть карту 2Chargers в браузере.";
+    status.className = "charge-station-dialog-status error";
+    return;
+  }
+  const found = nearbyStations(chargingCatalog.stations, chargeStationDialogPoint, {
+    radiusM: STATION_SEARCH_RADIUS_M,
+    limit: 8,
+  });
+  let candidates = found;
+  if (!candidates.length) {
+    candidates = nearbyStations(chargingCatalog.stations, chargeStationDialogPoint, { radiusM: 0, limit: 4 });
+  }
+  chargeStationDialogCandidates = candidates;
+  if (!candidates.length) {
+    status.textContent = "В каталоге нет станций с координатами.";
+    status.className = "charge-station-dialog-status";
+    return;
+  }
+  status.textContent = found.length
+    ? `Рядом найдено ${candidates.length}. Выберите станцию, где заряжается авто.`
+    : "В радиусе 1 км станций не найдено. Показаны ближайшие — проверьте расстояние.";
+  status.className = "charge-station-dialog-status";
+  for (const station of candidates) {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "charge-station-option";
+    option.dataset.stationId = station.id;
+    const selected = station.id === selectedId;
+    option.classList.toggle("on", selected);
+    option.setAttribute("aria-pressed", String(selected));
+    const top = document.createElement("span");
+    top.className = "charge-station-option-top";
+    const name = document.createElement("strong");
+    name.textContent = station.name;
+    const distance = document.createElement("span");
+    distance.className = "charge-station-option-distance";
+    distance.textContent = chargeDistanceText(station.distanceM);
+    top.append(name, distance);
+    const meta = document.createElement("span");
+    meta.className = "charge-station-option-meta";
+    meta.textContent = `${station.operator || "Оператор не указан"} · ${chargeStationConnectorsText(station)}`;
+    option.append(top, meta);
+    if (station.address) {
+      const address = document.createElement("span");
+      address.className = "charge-station-option-address";
+      address.textContent = station.address;
+      option.append(address);
+    }
+    list.append(option);
+  }
+}
+
+function openChargeStationDialog(session) {
+  const dialog = $("#chargeStationDialog");
+  if (!dialog || !session) return;
+  const place = chargePlaceForSession(session);
+  chargeStationDialogSession = session;
+  if (place) {
+    chargeStationDialogPoint = { lat: place.lat, lon: place.lon };
+    chargeStationDialogPointAt = place.at;
+  } else if (relayLocation) {
+    chargeStationDialogPoint = { lat: Number(relayLocation.lat), lon: Number(relayLocation.lon) };
+    chargeStationDialogPointAt = relayLocationAt > 0 ? relayLocationAt : Date.now();
+  } else {
+    chargeStationDialogPoint = null;
+    chargeStationDialogPointAt = 0;
+  }
+  renderChargeStationDialog();
+  if (!dialog.open) dialog.showModal();
+  if (chargeStationDialogPoint) loadChargingCatalog();
+}
+
+function closeChargeStationDialog() {
+  const dialog = $("#chargeStationDialog");
+  if (dialog && dialog.open) dialog.close();
+  chargeStationDialogSession = null;
+  chargeStationDialogCandidates = [];
+}
+
+function selectChargeStationForSession(station) {
+  const session = chargeStationDialogSession;
+  if (!session || !chargeStationDialogPoint) return;
+  const normalized = normalizeStation(station);
+  if (!normalized) return;
+  const key = chargePlaceKey(session);
+  if (!key) return;
+  let place = chargePlaces[key];
+  const previousStationId = place && place.station ? place.station.id : "";
+  if (!place) {
+    const startOdo = Number(session.odo);
+    place = {
+      lat: Number(chargeStationDialogPoint.lat),
+      lon: Number(chargeStationDialogPoint.lon),
+      at: chargeStationDialogPointAt || Date.now(),
+      odo: Number.isInteger(startOdo) && startOdo >= 0 ? startOdo : null,
+      source: "manual",
+      noAuto: false,
+      station: null,
+    };
+    chargePlaces[key] = place;
+  }
+  const distance = Number(station.distanceM);
+  place.station = normalizeStoredChargeStation({
+    ...normalized,
+    distanceM: Number.isFinite(distance) ? distance : normalized.distanceM,
+    how: "manual",
+  });
+  place.noAuto = false;
+  // Повторный выбор той же станции не должен сбрасывать уже выбранный
+  // операторский тариф (например, DC при двух вариантах AC/DC).
+  if (normalized.id !== previousStationId) clearAutoChargeTariff(session);
+  persistChargePlaces();
+  maybeApplyOperatorChargeTariff(session);
+  renderChargeHistory();
+  closeChargeStationDialog();
+  toast("Станция выбрана");
+}
+
+function clearChargeStationForSession() {
+  const session = chargeStationDialogSession;
+  const place = session ? chargePlaceForSession(session) : null;
+  if (!session || !place) return;
+  place.station = null;
+  place.noAuto = true;
+  clearAutoChargeTariff(session);
+  persistChargePlaces();
+  renderChargeHistory();
+  closeChargeStationDialog();
+  toast("Станция убрана — автоподбор для этой зарядки отключён");
+}
+
+function stationBlockForSession(session) {
+  const place = chargePlaceForSession(session);
+  const station = place && place.station;
+  const block = document.createElement("div");
+  block.className = "charge-place";
+  const head = document.createElement("div");
+  head.className = "charge-place-head";
+  const label = document.createElement("span");
+  label.className = "charge-place-label";
+  label.textContent = "Станция зарядки";
+  const edit = document.createElement("button");
+  edit.type = "button";
+  edit.className = "charge-place-edit";
+  edit.textContent = station ? "Изменить" : "Выбрать";
+  edit.setAttribute("aria-label", station ? "Изменить станцию зарядки" : "Выбрать станцию зарядки");
+  head.append(label, edit);
+  block.append(head);
+
+  if (!station) {
+    const text = document.createElement("p");
+    text.className = "charge-place-empty";
+    if (place) {
+      text.textContent = chargingCatalogStatus === "loading"
+        ? "Ищу станции рядом с местом зарядки…"
+        : place.noAuto
+          ? "Станция не выбрана. Автоподбор для этой зарядки отключён."
+          : "Рядом нет единственной очевидной станции. Выберите её из списка.";
+    } else {
+      text.textContent = relayLocation
+        ? "Место зарядки не определено: пробег авто изменился или координат на старте не было. Можно посмотреть станции у последнего места."
+        : "Координаты авто ещё не получены с ГУ — станция пока неизвестна.";
+    }
+    block.append(text);
+  } else {
+    const nameRow = document.createElement("div");
+    nameRow.className = "charge-place-name-row";
+    const name = document.createElement("strong");
+    name.className = "charge-place-name";
+    name.textContent = station.name;
+    const distance = document.createElement("span");
+    distance.className = "charge-place-distance";
+    distance.textContent = chargeDistanceText(station.distanceM) || (station.how === "auto" ? "по геолокации" : "");
+    nameRow.append(name, distance);
+    block.append(nameRow);
+    const meta = document.createElement("p");
+    meta.className = "charge-place-meta";
+    meta.textContent = `Оператор: ${station.operator || "не указан"} · ${chargeStationConnectorsText(station)}`;
+    block.append(meta);
+    if (station.address) {
+      const address = document.createElement("p");
+      address.className = "charge-place-address";
+      address.textContent = station.address;
+      block.append(address);
+    }
+    const origin = document.createElement("p");
+    origin.className = "charge-place-origin";
+    origin.textContent = station.how === "auto"
+      ? "Определено по координатам ГУ и пробегу"
+      : "Выбрано вручную";
+    block.append(origin);
+
+    if (settings.chargeCost.enabled) {
+      const advice = stationTariffAdvice(station);
+      if (advice) {
+        const box = document.createElement("div");
+        box.className = "charge-operator-tariff";
+        const title = document.createElement("div");
+        title.className = "charge-operator-tariff-title";
+        title.textContent = `Тариф оператора · справочно на ${advice.checkedAt}`;
+        box.append(title);
+        const currentFact = chargeFactForSession(session);
+        const currentTariff = chargeFactForSession(session) ? chargeTariffForSession(session) : null;
+        if (advice.plans.length) {
+          const planRow = document.createElement("div");
+          planRow.className = "charge-operator-tariff-plans";
+          for (const plan of advice.plans) {
+            const button = document.createElement("button");
+            button.type = "button";
+            button.className = "charge-operator-tariff-plan";
+            button.dataset.operatorPlan = plan.id;
+            const chosen = Boolean(
+              currentFact && currentFact.auto === true && currentTariff
+              && currentTariff.name === plan.name && currentTariff.unit === plan.unit
+              && Number(currentTariff.price) === Number(plan.price)
+            );
+            button.classList.toggle("on", chosen);
+            button.setAttribute("aria-pressed", String(chosen));
+            button.append(`${plan.label} · `);
+            appendChargeTariffPrice(button, plan.price, plan.unit);
+            planRow.append(button);
+          }
+          box.append(planRow);
+        }
+        for (const range of advice.ranges) {
+          const line = document.createElement("p");
+          line.className = "charge-operator-tariff-range";
+          line.append(`${range.label}: ${chargeNumberLabel(range.min)}–${chargeNumberLabel(range.max)} `, chargeCurrencySign(), "/кВт·ч");
+          box.append(line);
+        }
+        if (advice.plans.length > 1) {
+          const hint = document.createElement("p");
+          hint.className = "charge-operator-tariff-hint";
+          hint.textContent = "Выберите разъём, которым заряжались: тариф зависит от AC/DC.";
+          box.append(hint);
+        } else if (advice.plans.length === 1 && advice.ranges.length) {
+          const hint = document.createElement("p");
+          hint.className = "charge-operator-tariff-hint";
+          hint.textContent = hintTextForRanges(advice.ranges);
+          box.append(hint);
+        } else if (!advice.plans.length && advice.ranges.length) {
+          const hint = document.createElement("p");
+          hint.className = "charge-operator-tariff-hint";
+          hint.textContent = "Точная цена зависит от станции или времени. Укажите свой тариф в редакторе зарядки.";
+          box.append(hint);
+        }
+        for (const noteText of advice.notes) {
+          const note = document.createElement("p");
+          note.className = "charge-operator-tariff-note";
+          note.textContent = noteText;
+          box.append(note);
+        }
+        const source = document.createElement("a");
+        source.className = "charge-operator-tariff-source";
+        source.href = advice.sourceUrl;
+        source.target = "_blank";
+        source.rel = "noopener noreferrer";
+        source.textContent = "Сайт оператора ↗";
+        box.append(source);
+        box.addEventListener("click", (event) => event.stopPropagation());
+        box.addEventListener("click", (event) => {
+          const button = event.target.closest("button[data-operator-plan]");
+          if (!button) return;
+          const plan = advice.plans.find((item) => item.id === button.dataset.operatorPlan);
+          if (plan) applyOperatorChargeTariff(session, plan);
+        });
+        block.append(box);
+      } else {
+        const noTariff = document.createElement("p");
+        noTariff.className = "charge-place-empty";
+        noTariff.textContent = station.operator
+          ? "Тариф этого оператора в справочнике не указан — выберите свой тариф в редакторе."
+          : "Оператор не указан в OSM — тариф нужно выбрать в редакторе.";
+        block.append(noTariff);
+      }
+    }
+  }
+  block.addEventListener("click", (event) => event.stopPropagation());
+  edit.addEventListener("click", (event) => {
+    event.stopPropagation();
+    openChargeStationDialog(session);
+  });
+  return block;
+}
+
+function hintTextForRanges(ranges) {
+  const labels = ranges.map((range) => range.label).join(", ");
+  return `Для ${labels} точная цена зависит от станции или времени — укажите свой тариф в редакторе.`;
+}
+
 function chargeCostBreakdown(session) {
   if (!settings.chargeCost.enabled) return null;
   const tariff = chargeTariffForSession(session);
   if (!tariff) return null;
+  const unit = tariff.unit === "min" ? "min" : "kwh";
   const fact = chargeFactForSession(session) || {};
   const capacityKwh = chargeCapacityKwh();
   const learned = chargeLearnedLossForTariff(tariff.id);
   const automaticEnergy = chargeGridEnergyEstimate(session, capacityKwh, learned.pct);
-  if (automaticEnergy === null) return null;
   const manualKwh = Number(fact.kwh);
   const manualAmount = Number(fact.amount);
   const hasManualKwh = Number.isFinite(manualKwh) && manualKwh > 0;
   const hasManualAmount = Number.isFinite(manualAmount) && manualAmount >= 0;
-  const energy = hasManualKwh
-    ? manualKwh
-    : hasManualAmount && tariff.price > 0
-      ? manualAmount / tariff.price
-      : automaticEnergy;
-  const sum = hasManualAmount ? manualAmount : energy * tariff.price;
+  let energy = null;
+  let sum = null;
+  let durationMs = null;
+  let minutes = null;
+  if (unit === "min") {
+    durationMs = chargeSessionDurationMs(session);
+    if (durationMs === null) return null;
+    minutes = durationMs / 60000;
+    energy = hasManualKwh ? manualKwh : (automaticEnergy === null ? 0 : automaticEnergy);
+    sum = hasManualAmount ? manualAmount : chargeMinuteCost(durationMs, tariff.price);
+  } else {
+    if (automaticEnergy === null) return null;
+    energy = hasManualKwh
+      ? manualKwh
+      : hasManualAmount && tariff.price > 0
+        ? manualAmount / tariff.price
+        : automaticEnergy;
+    sum = hasManualAmount ? manualAmount : energy * tariff.price;
+  }
   if (!Number.isFinite(energy) || !Number.isFinite(sum)) return null;
   return {
     tariff,
+    unit,
     energy,
     sum,
     price: tariff.price,
+    durationMs,
+    minutes,
     lossPct: learned.pct,
     samples: learned.count,
     manual: hasManualKwh || hasManualAmount,
+    manualKwh: hasManualKwh,
+    manualAmount: hasManualAmount,
   };
 }
 
@@ -2271,12 +2904,12 @@ function createChargeEditor(session, cost) {
     tariffButtonName.textContent = selectedTariff ? selectedTariff.name : "Выберите тариф";
     tariffButtonPrice.replaceChildren();
     if (selectedTariff) {
-      tariffButtonPrice.append(`${chargeNumberLabel(selectedTariff.price)} `, chargeCurrencySign(), "/кВт·ч");
+      appendChargeTariffPrice(tariffButtonPrice, selectedTariff.price, chargeTariffUnitShort(selectedTariff));
     }
     tariffButton.setAttribute(
       "aria-label",
       selectedTariff
-        ? `Тариф: ${selectedTariff.name}, ${chargeNumberLabel(selectedTariff.price)} белорусских рублей за кВт·ч. Изменить`
+        ? `Тариф: ${selectedTariff.name}, ${chargeNumberLabel(selectedTariff.price)} белорусских рублей за ${chargeTariffUnitShort(selectedTariff)}. Изменить`
         : "Выбрать тариф"
     );
   };
@@ -2312,8 +2945,15 @@ function createChargeEditor(session, cost) {
 
   const help = document.createElement("p");
   help.className = "charge-edit-help";
-  help.textContent = `${chargeFactForSession(session) ? "Сохранено вручную. " : ""}`
-    + `${chargeLossHint(chosenTariff ? chosenTariff.id : "")}. Исправленные кВт·ч обучают этот тариф.`;
+  const helpText = (tariff) => {
+    const manualSaved = Boolean(cost && (cost.manualKwh || cost.manualAmount));
+    const tail = tariff && tariff.unit === "min"
+      ? "Сумма считается по длительности зарядки; кВт·ч нужны для обучения потерям."
+      : "Исправленные кВт·ч обучают этот тариф.";
+    return `${manualSaved ? "Сохранено вручную. " : ""}`
+      + `${chargeLossHint(tariff ? tariff.id : "")}. ${tail}`;
+  };
+  help.textContent = helpText(chosenTariff);
   const status = document.createElement("p");
   status.className = "form-status charge-edit-status";
   status.setAttribute("role", "status");
@@ -2335,7 +2975,8 @@ function createChargeEditor(session, cost) {
     kwhInput.value = chargeInputValue(cost.energy);
     amountInput.value = chargeInputValue(cost.sum);
   }
-  let manualKwh = Boolean(cost && cost.manual);
+  let manualKwh = Boolean(cost && cost.manualKwh);
+  let manualAmount = Boolean(cost && cost.manualAmount);
 
   const priceOfTariff = () => {
     return selectedTariff ? selectedTariff.price : 0;
@@ -2359,15 +3000,26 @@ function createChargeEditor(session, cost) {
       );
       if (auto !== null) {
         kwhInput.value = chargeInputValue(auto);
-        if (price > 0) amountInput.value = chargeInputValue(auto * price);
       }
-    } else {
+    }
+    if (!manualAmount) {
+      if (tariff.unit === "min") {
+        const duration = chargeSessionDurationMs(session);
+        const sum = chargeMinuteCost(duration, price);
+        if (sum !== null) amountInput.value = chargeInputValue(sum);
+      } else {
+        const kwh = inputNumber(kwhInput);
+        if (Number.isFinite(kwh) && kwh > 0 && price > 0) {
+          amountInput.value = chargeInputValue(kwh * price);
+        }
+      }
+    } else if (tariff.unit !== "min") {
       const kwh = inputNumber(kwhInput);
       if (Number.isFinite(kwh) && kwh > 0 && price > 0) {
         amountInput.value = chargeInputValue(kwh * price);
       }
     }
-    help.textContent = `${chargeLossHint(selectedTariff.id)}. Исправленные кВт·ч обучают этот тариф.`;
+    help.textContent = helpText(selectedTariff);
     clearStatus();
   };
   tariffButton.addEventListener("click", () => {
@@ -2379,17 +3031,18 @@ function createChargeEditor(session, cost) {
     clearStatus();
     const kwh = inputNumber(kwhInput);
     const price = priceOfTariff();
-    if (Number.isFinite(kwh) && kwh > 0 && price > 0) {
+    if ((!selectedTariff || selectedTariff.unit !== "min") && Number.isFinite(kwh) && kwh > 0 && price > 0) {
       amountInput.value = chargeInputValue(kwh * price);
     }
   });
   amountInput.addEventListener("input", () => {
-    manualKwh = true;
+    manualAmount = true;
     amountInput.removeAttribute("aria-invalid");
     clearStatus();
     const amount = inputNumber(amountInput);
     const price = priceOfTariff();
-    if (Number.isFinite(amount) && amount >= 0 && price > 0) {
+    if ((!selectedTariff || selectedTariff.unit !== "min") && Number.isFinite(amount) && amount >= 0 && price > 0) {
+      if (amount > 0) manualKwh = true;
       kwhInput.value = chargeInputValue(amount / price);
     }
   });
@@ -2406,27 +3059,37 @@ function createChargeEditor(session, cost) {
       status.classList.add("error");
       return;
     }
-    if (!Number.isFinite(kwh) || kwh <= 0) {
+    const unitMin = tariff.unit === "min";
+    if (!unitMin && !manualAmount && (!Number.isFinite(kwh) || kwh <= 0)) {
       kwhInput.setAttribute("aria-invalid", "true");
       status.textContent = "Введите фактические кВт·ч числом больше 0.";
       status.classList.add("error");
       return;
     }
+    kwhInput.removeAttribute("aria-invalid");
     if (!Number.isFinite(amount) || amount < 0) {
       amountInput.setAttribute("aria-invalid", "true");
       status.textContent = "Введите сумму числом, например 29,33.";
       status.classList.add("error");
       return;
     }
-    chargeFacts[String(session.startedAt)] = {
+    // Если числа не редактировали, сохраняем только тариф: иначе
+    // автоматически посчитанные кВт·ч замораживались бы на моменте нажатия
+    // «Сохранить» (особенно опасно во время ещё идущей зарядки — после её
+    // окончания сумма/кВт·ч оставались прежними и весь заряд считался неверно).
+    chargeFacts[String(session.startedAt)] = chargeFactForSave({
       tariffId: tariff.id,
+      manualKwh,
+      manualAmount,
       kwh: Math.round(kwh * 100) / 100,
       amount: Math.round(amount * 100) / 100,
-    };
+    });
     safeSet(K.chargeFacts, JSON.stringify(chargeFacts));
     renderChargeHistory();
     renderChargeTariffSettings();
-    toast("Зарядка уточнена — потери тарифа обновлены");
+    toast(manualKwh || manualAmount
+      ? "Зарядка уточнена — потери тарифа обновлены"
+      : "Тариф зарядки изменён");
   });
   reset.addEventListener("click", () => {
     const key = String(session.startedAt);
@@ -2518,6 +3181,7 @@ function createChargeItem(session, active) {
   odo.textContent = odoText;
   bottom.append(caption, odo);
   item.append(bottom);
+  item.append(stationBlockForSession(session));
 
   if (cost) {
     const costRow = document.createElement("div");
@@ -2534,13 +3198,27 @@ function createChargeItem(session, active) {
       return part;
     };
     const pricePart = document.createElement("span");
-    pricePart.append(`${chargeNumberLabel(cost.price)} `, chargeCurrencySign(), "/кВт·ч");
-    costDetail.append(
-      `${tariffPrefix}${cost.manual ? "факт: " : "из сети ≈ "}`,
-      nowrap(`${chargeNumberLabel(cost.energy)} кВт·ч`),
-      " · ",
-      pricePart
-    );
+    if (cost.unit === "min") {
+      pricePart.append(`${chargeNumberLabel(cost.price)} `, chargeCurrencySign(), "/мин");
+      if (cost.manualAmount) {
+        costDetail.append(`${tariffPrefix}сумма вручную · `, pricePart);
+      } else {
+        costDetail.append(
+          `${tariffPrefix}`,
+          nowrap(formatChargeDuration(cost.durationMs)),
+          " × ",
+          pricePart
+        );
+      }
+    } else {
+      pricePart.append(`${chargeNumberLabel(cost.price)} `, chargeCurrencySign(), "/кВт·ч");
+      costDetail.append(
+        `${tariffPrefix}${cost.manual ? "факт: " : "из сети ≈ "}`,
+        nowrap(`${chargeNumberLabel(cost.energy)} кВт·ч`),
+        " · ",
+        pricePart
+      );
+    }
     const costSum = document.createElement("strong");
     costSum.className = "charge-cost-sum";
     appendChargeMoney(costSum, cost.sum, true);
@@ -2552,7 +3230,11 @@ function createChargeItem(session, active) {
     toggle.type = "button";
     toggle.className = "charge-edit-toggle";
     toggle.setAttribute("aria-expanded", "false");
-    toggle.textContent = cost.manual ? "Изменить тариф и фактические данные" : "Изменить тариф и кВт·ч";
+    toggle.textContent = cost.manual
+      ? "Изменить тариф и фактические данные"
+      : cost.unit === "min"
+        ? "Изменить тариф и сумму"
+        : "Изменить тариф и кВт·ч";
     const editor = createChargeEditor(session, cost);
     item.append(toggle, editor);
     editor.addEventListener("click", (event) => event.stopPropagation());
@@ -2703,6 +3385,8 @@ function clearChargeHistory() {
   safeSet(K.charges, JSON.stringify(chargingBook));
   chargeFacts = {};
   safeRemove(K.chargeFacts);
+  chargePlaces = {};
+  safeRemove(K.chargePlaces);
   // Серверную историю эта команда не чистит. Отметка не даёт старому отчёту
   // ГУ вернуть удалённые записи при следующем синке.
   chargesClearedAt = Date.now();
@@ -2746,6 +3430,7 @@ function persistChargesMeta() {
 function restoreChargingBook() {
   restoreChargesMeta();
   chargeFacts = normalizeChargeFacts(safeGet(K.chargeFacts));
+  restoreChargePlaces();
   chargeTotalsPeriod = chargeTotalsPeriodDef(safeGet(K.chargeTotalsPeriod)).key;
   let raw = null;
   try {
@@ -2872,6 +3557,7 @@ function applyRelayCharges(info) {
   persistChargesMeta();
   relayChargesError = "";
   relayChargesNotice = "";
+  reconcileChargePlaces();
   renderChargeHistory();
   return true;
 }
@@ -6789,10 +7475,12 @@ function openCharges({ replaceHistory = false } = {}) {
   chargesOpen = true;
   if (replaceHistory) history.replaceState({ butler: "charges" }, "");
   else history.pushState({ butler: "charges" }, "");
+  reconcileChargePlaces();
   renderChargeHistory();
   $("#chargesPage").classList.add("open");
   $("#chargesPage").setAttribute("aria-hidden", "false");
   document.body.style.overflow = "hidden";
+  loadChargingCatalog();
   requestRelayCharges().catch(() => {});
 }
 
@@ -7496,6 +8184,24 @@ function bindEvents() {
       if (event.target === tariffDialog) tariffDialog.close();
     });
   }
+  const stationDialog = $("#chargeStationDialog");
+  if (stationDialog) {
+    $("#chargeStationDialogClose")?.addEventListener("click", closeChargeStationDialog);
+    $("#chargeStationDialogClear")?.addEventListener("click", clearChargeStationForSession);
+    stationDialog.addEventListener("click", (event) => {
+      if (event.target === stationDialog) closeChargeStationDialog();
+    });
+    stationDialog.addEventListener("cancel", () => {
+      chargeStationDialogSession = null;
+      chargeStationDialogCandidates = [];
+    });
+    $("#chargeStationDialogList")?.addEventListener("click", (event) => {
+      const option = event.target.closest("button[data-station-id]");
+      if (!option) return;
+      const station = chargeStationDialogCandidates.find((item) => item.id === option.dataset.stationId);
+      if (station) selectChargeStationForSession(station);
+    });
+  }
 
   $("#powerBtn").addEventListener("click", () => {
     if (!climate.power) {
@@ -7805,6 +8511,7 @@ function bindEvents() {
     settings.chargeCost.enabled = event.target.checked;
     saveSettings();
     applyChargeCostSettingsUI();
+    reconcileChargePlaces();
     renderChargeHistory();
   });
 
@@ -7814,6 +8521,7 @@ function bindEvents() {
     if (!nameInput || !priceInput) return;
     const name = String(nameInput.value || "").trim().slice(0, 80);
     const price = chargePriceValue(priceInput.value);
+    const unit = $("#chargeTariffUnit")?.value === "min" ? "min" : "kwh";
     if (!name) {
       nameInput.setAttribute("aria-invalid", "true");
       chargeToggleStatus("Введите название тарифа.", "error");
@@ -7827,7 +8535,7 @@ function bindEvents() {
     }
     priceInput.removeAttribute("aria-invalid");
     const used = new Set(settings.chargeCost.tariffs.map((tariff) => tariff.id));
-    const tariff = { id: newChargeTariffId(used), name, price };
+    const tariff = { id: newChargeTariffId(used), name, price, unit };
     settings.chargeCost.tariffs.push(tariff);
     saveSettings();
     nameInput.value = "";
@@ -8272,7 +8980,10 @@ function simulateLoop() {
   }, 5000);
   setInterval(() => {
     if (tripsOpen) renderRelayTrips();
-    if (chargesOpen) renderChargeHistory();
+    if (chargesOpen) {
+      reconcileChargePlaces();
+      renderChargeHistory();
+    }
   }, 30000);
   // checkSchedules больше не запускается: локальные расписания заменены
   // будильниками DF Box preheat (см. mobile/dfbox-alarms.js).
@@ -8317,6 +9028,7 @@ function boot() {
   restoreRelayTrips();
   renderRelayTrips();
   restoreChargingBook();
+  loadChargingCatalog();
   startBatteryLoop();
   simulateLoop();
 
@@ -8387,6 +9099,18 @@ window.__butler = {
   get charges() {
     return chargeHistory(chargingBook);
   },
+  get chargePlaces() {
+    return JSON.parse(JSON.stringify(chargePlaces));
+  },
+  get stationCatalogStatus() {
+    return {
+      status: chargingCatalogStatus,
+      error: chargingCatalogError,
+      count: chargingCatalog ? chargingCatalog.stations.length : 0,
+      meta: chargingCatalog ? chargingCatalog.meta : null,
+    };
+  },
+  reconcileChargePlaces,
   get chargeSync() {
     return {
       syncing: relayChargesSyncing,
