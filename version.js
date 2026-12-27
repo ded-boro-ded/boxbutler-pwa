@@ -3,11 +3,20 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.39.6";
-export const BUILD_CODE = 13906;
+export const APP_VERSION = "1.39.7";
+export const BUILD_CODE = 13907;
 export const BUILD_DATE = "2026-12-27";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.39.7",
+    date: "2026-12-27",
+    title: "BoxButler: скрин экрана ГУ закрывает серую полосу вклейки",
+    changes: [
+      "Экран ГУ на фото снова закрывает всю серую область: слой photo-screen позиционируется по фактически видимому прямоугольнику экрана с учётом object-fit: cover, а не по фиксированным процентам контейнера.",
+      "Убраны серые полосы сверху/снизу при включённом климате в обеих темах — и в обычном кадре, и в натуральном кадре с открытой панелью.",
+    ],
+  },
   {
     version: "1.39.6",
     date: "2026-12-27",

@@ -5490,6 +5490,34 @@ function syncGuScreen() {
   const src = data || DEFAULT_GU_SCREEN_SRC;
   if (img.getAttribute("src") !== src) img.src = src;
   wrap.classList.add("has-gu-screen");
+  positionGuScreen();
+}
+
+/**
+ * Экран ГУ нарисован на фото салона серым прямоугольником 435..665 × 815..972
+ * (исходник 1080×1935). Само фото в .cabin-photo — object-fit: cover, поэтому
+ * при сжатой карточке/без панели его кадр обрезается сверху и снизу. Ставим
+ * .photo-screen по фактически видимому прямоугольнику, а не по процентам
+ * контейнера: иначе сверху/снизу вылезает серая полоса с фотографии.
+ */
+const GU_SCREEN_SOURCE = { x0: 435 / 1080, x1: 665 / 1080, y0: 815 / 1935, y1: 972 / 1935 };
+
+function positionGuScreen() {
+  const wrap = document.querySelector(".photo-cabin .photo-screen");
+  const host = wrap && wrap.parentElement;
+  if (!wrap || !host) return;
+  const W = host.clientWidth;
+  const H = host.clientHeight;
+  if (!W || !H) return;
+  const srcW = 1080;
+  const srcH = 1935;
+  const scale = Math.max(W / srcW, H / srcH);
+  const offX = (W - srcW * scale) / 2;
+  const offY = (H - srcH * scale) / 2;
+  wrap.style.left = `${((offX + GU_SCREEN_SOURCE.x0 * srcW * scale) / W * 100).toFixed(3)}%`;
+  wrap.style.top = `${((offY + GU_SCREEN_SOURCE.y0 * srcH * scale) / H * 100).toFixed(3)}%`;
+  wrap.style.width = `${(((GU_SCREEN_SOURCE.x1 - GU_SCREEN_SOURCE.x0) * srcW * scale) / W * 100).toFixed(3)}%`;
+  wrap.style.height = `${(((GU_SCREEN_SOURCE.y1 - GU_SCREEN_SOURCE.y0) * srcH * scale) / H * 100).toFixed(3)}%`;
 }
 
 function renderGuScreenModeUI() {
@@ -5514,6 +5542,7 @@ function fitCabin() {
   cabin.style.width = `${w}px`;
   cabin.style.height = `${h}px`;
   airGust.resize();
+  positionGuScreen();
 }
 
 window.addEventListener("resize", fitCabin);

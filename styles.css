@@ -1552,20 +1552,22 @@ input[type="password"]:focus {
   display: none !important;
   position: absolute;
   z-index: 4;
-  left: 40.5556%;
-  top: 43.3592%;
-  width: 20.6481%;
-  height: 6.2532%;
+  /* Запасные проценты для натурального кадра 1080×1935; точную геометрию
+     с учётом object-fit: cover ставит positionGuScreen() из app.js. */
+  left: 40.2778%;
+  top: 42.1189%;
+  width: 21.2963%;
+  height: 8.1137%;
   background: #05080c;
   overflow: hidden;
   pointer-events: none;
 }
 
 body[data-theme="light"] .photo-screen {
-  left: 40.4630%;
-  top: 42.3773%;
-  width: 20.8333%;
-  height: 6.9767%;
+  left: 40.2778%;
+  top: 42.1189%;
+  width: 21.2963%;
+  height: 8.1137%;
 }
 
 body:not(.climate-off) .photo-screen.has-gu-screen {
