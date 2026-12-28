@@ -2114,21 +2114,9 @@ function chargeTimePoint(caption, text, at) {
   return point;
 }
 
-function chargeSameLocalDay(a, b) {
-  const da = new Date(Number(a));
-  const db = new Date(Number(b));
-  return Number.isFinite(da.getTime()) && Number.isFinite(db.getTime())
-    && da.getFullYear() === db.getFullYear()
-    && da.getMonth() === db.getMonth()
-    && da.getDate() === db.getDate();
-}
-
 function chargeEndTimeText(session, active) {
   if (active) return "сейчас";
-  const at = Number(session.endedAt);
-  const time = chargeTimeLabel(at);
-  if (!time) return "—";
-  return chargeSameLocalDay(session.startedAt, at) ? time : `${time} · ${chargeDateLabel(at)}`;
+  return chargeTimeLabel(session.endedAt) || "—";
 }
 
 function chargeNumberLabel(value, digits = 2) {
@@ -3142,6 +3130,7 @@ function createChargeItem(session, active) {
   const startTimeText = chargeTimeLabel(session.startedAt);
   const endAt = active ? null : Number(session.endedAt);
   const endTimeText = chargeEndTimeText(session, active);
+  const endDateText = active ? "" : chargeDateLabel(endAt);
   const cost = chargeCostBreakdown(session);
   const editable = Boolean(cost);
 
@@ -3152,7 +3141,8 @@ function createChargeItem(session, active) {
   item.setAttribute(
     "aria-label",
     `${dateText}: ${active ? "зарядка идёт" : "зарядка"} с ${startSoc} до ${endSoc}%, `
-      + `начало в ${startTimeText}, ${active ? "конец пока неизвестен" : `конец в ${endTimeText}`}, `
+      + `начало в ${startTimeText}, ${active ? "конец пока неизвестен"
+        : `конец в ${endTimeText}, ${endDateText}`}, `
       + `пробег при старте ${odoText}`
       + (cost ? `, сумма за зарядку примерно ${chargeNumberLabel(cost.sum)} Br` : "")
       + (editable ? ", нажмите, чтобы выбрать тариф и исправить кВт·ч или сумму" : "")
@@ -3173,6 +3163,16 @@ function createChargeItem(session, active) {
     badge.className = "charge-badge";
     badge.textContent = "идёт зарядка";
     head.append(badge);
+  } else if (endDateText && endDateText !== dateText) {
+    const endWhen = document.createElement("div");
+    endWhen.className = "charge-when charge-when-end";
+    const endDateEl = document.createElement("time");
+    endDateEl.className = "charge-date";
+    endDateEl.textContent = endDateText;
+    const endDate = new Date(endAt);
+    if (Number.isFinite(endDate.getTime())) endDateEl.dateTime = endDate.toISOString();
+    endWhen.append(endDateEl);
+    head.append(endWhen);
   }
   item.append(head);
 

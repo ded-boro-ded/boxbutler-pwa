@@ -3,11 +3,20 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.39.7";
-export const BUILD_CODE = 13907;
-export const BUILD_DATE = "2026-12-27";
+export const APP_VERSION = "1.39.8";
+export const BUILD_CODE = 13908;
+export const BUILD_DATE = "2026-12-28";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.39.8",
+    date: "2026-12-28",
+    title: "BoxButler: дата окончания зарядки — над временем",
+    changes: [
+      "В карточке зарядки дата окончания теперь стоит вверху справа, а время — ниже, как у времени начала.",
+      "Для зарядки в те же сутки дата не дублируется; у идущей зарядки справа остаётся пометка «идёт зарядка».",
+    ],
+  },
   {
     version: "1.39.7",
     date: "2026-12-27",

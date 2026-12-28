@@ -2951,10 +2951,17 @@ body.calib-seat .seat-icon {
   min-width: 0;
 }
 
+.charge-when-end {
+  margin-left: auto;
+  justify-content: flex-end;
+  text-align: right;
+}
+
 .charge-date {
   font-size: 12px;
   font-weight: 650;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .charge-time {
