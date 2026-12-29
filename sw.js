@@ -1,7 +1,7 @@
 /* Офлайн-кэш оболочки. Сеть Telegram не кэшируем. */
 /* Список ниже должен покрывать все локальные статические файлы PWA:
    модули, иконки, ассеты салона и vendor. Проверяется mobile/test/pwa-cache.test.mjs. */
-const CACHE = "butler-mobile-v192";
+const CACHE = "butler-mobile-v193";
 const ASSETS = [
   "./",
   "./airglow.js",
@@ -893,6 +893,7 @@ const ASSETS = [
   "./quick-actions.js",
   "./relay-queue.js",
   "./state-revision.js",
+  "./status-freshness.js",
   "./styles.css",
   "./tgrelay.js",
   "./vendor/leaflet/images/layers-2x.png",

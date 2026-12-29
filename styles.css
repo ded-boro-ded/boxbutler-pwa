@@ -286,6 +286,55 @@ button {
   flex: 1;
 }
 
+/* Пока нет свежего /status, не показываем старый климат как текущий. */
+.main.status-gate-on {
+  grid-template-rows: minmax(0, 1fr);
+}
+.main.status-gate-on > .cabin-card,
+.main.status-gate-on > .controls {
+  display: none;
+}
+.state-gate {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-height: 240px;
+  padding: 28px 20px;
+  text-align: center;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: var(--card);
+  box-shadow: var(--shadow-soft);
+}
+.state-gate[hidden] { display: none; }
+.state-gate h2 { margin: 0; font-size: 20px; letter-spacing: -0.2px; }
+.state-gate p { margin: 0; max-width: 310px; color: var(--dim); font-size: 13px; line-height: 1.5; }
+.state-gate-led {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 6px var(--accent-soft);
+  animation: state-gate-pulse 1.3s ease-in-out infinite;
+}
+@keyframes state-gate-pulse {
+  0%, 100% { opacity: 0.45; transform: scale(0.86); }
+  50% { opacity: 1; transform: scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .state-gate-led { animation: none; }
+}
+.quickbar button:disabled { opacity: 0.4; cursor: default; }
+body.status-gate .quickbar .power.on {
+  background: var(--card);
+  color: var(--faint);
+  border-color: var(--border);
+  box-shadow: var(--shadow-soft);
+}
+
 .cabin-card {
   display: flex;
   flex-direction: column;
@@ -5462,6 +5511,17 @@ body[data-theme="dark"] .car-off-actions .car-off-confirm {
 }
 
 .car-off-actions .car-off-confirm:active { filter: brightness(0.94); }
+
+.car-off-dialog.is-start .car-off-icon {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+.car-off-dialog.is-start .car-off-actions .car-off-confirm,
+body[data-theme="dark"] .car-off-dialog.is-start .car-off-actions .car-off-confirm {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
 
 /* ------------------------------------------------ будильники DF Box preheat */
 .alarms-page-body { padding-top: 2px; }

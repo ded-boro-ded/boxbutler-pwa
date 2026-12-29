@@ -53,6 +53,7 @@ import {
 } from "./tgrelay.js";
 import { RelayOutbox, RelayStatusRetry, isTransientStatusError } from "./relay-queue.js";
 import { createLocalRevision, createStatusSettleGate } from "./state-revision.js";
+import { statusFreshness } from "./status-freshness.js";
 import { BOT_LOG_LIMIT, appendBotLog, formatBotLogTime, parseBotLog } from "./bot-log.js";
 import { CARS, buildCabin, getCar, getPalette } from "./cars.js";
 import { drawAirGlow } from "./airglow.js";
@@ -162,6 +163,7 @@ const K = {
   tgRelayThread: "butler.tgrelay.thread",
   tgRelayBot: "butler.tgrelay.bot",
   relayOffset: "butler.relay.offset",
+  relayObservedAt: "butler.relay.observedAt",
   guScreen: "butler.guScreen",
   guScreenAt: "butler.guScreenAt",
   guScreenAuto: "butler.guScreen.auto",
@@ -730,6 +732,7 @@ document.addEventListener("visibilitychange", () => {
     if (!relayScreenSending) relayScreenRequested = false;
   } else {
     relayStatusLastRequestAt = 0;
+    awaitFreshStatusOnResume();
     relayRequestTripsOnOpen();
     if (!relayScreenSending) relayScreenRequested = false;
     renderLinkCheck();
@@ -744,6 +747,7 @@ window.addEventListener("pageshow", (event) => {
   // Возврат из кэша страниц (bfcache) тоже считается возвратом в приложение.
   if (!event.persisted) return;
   relayStatusLastRequestAt = 0;
+  awaitFreshStatusOnResume();
   relayRequestTripsOnOpen();
   if (!relayScreenSending) relayScreenRequested = false;
   void relayPollTick().catch(() => {});
@@ -1041,6 +1045,8 @@ let relayFirmwareBusy = false;
 let relayStatusLastRequestAt = 0;
 let relayStatusRequestIds = [];
 let relayLastStatusAt = 0;
+let relayObservedAt = Number(safeGet(K.relayObservedAt)) || 0;
+let statusGateStartedAt = Date.now();
 let relayLastStatusReplyAt = 0;
 let relayLastStatusReplyKind = "";
 let relayLastStatusError = "";
@@ -1276,6 +1282,7 @@ function applyRelayNoLink(status, observedAt) {
   relayOutbox.cancelPendingRetry("status");
   relayAsleep = true;
   relayNoLinkAt = at;
+  rememberStatusObservation(at);
   relayLastStatusReplyAt = at;
   relayLastStatusReplyKind = "no-link";
   relayLastStatusError = "";
@@ -1331,6 +1338,7 @@ function applyRelayStatus(status, observedAt) {
   relayStatusRetry.reset();
   relayOutbox.cancelPendingRetry("status");
   relayLastStatusAt = at;
+  rememberStatusObservation(at);
   relayLastStatusReplyAt = at;
   relayLastStatusReplyKind = "status";
   relayLastStatusError = "";
@@ -7044,6 +7052,88 @@ function syncCabinTag() {
   if (sourceEl) sourceEl.textContent = relayAsleep ? "В салоне (последние)" : "В салоне";
 }
 
+/** Применяем ли сейчас правило свежести (в демо и без Telegram-релея — нет). */
+function freshnessGateRequired() {
+  return !DEMO && tgRelayEnabled();
+}
+
+function currentStatusFreshness(now = Date.now()) {
+  if (!freshnessGateRequired()) {
+    return { level: "fresh", allowsPower: true, observedAt: relayObservedAt, gateActive: false, ageMs: 0 };
+  }
+  return statusFreshness({
+    now,
+    observedAt: relayObservedAt,
+    gateStartedAt: statusGateStartedAt,
+  });
+}
+
+/**
+ * Запомнить время реального ответа /status (в том числе no-link). Только это
+ * снимает «Проверяю состояние»: локальные оптимистичные правки не являются
+ * подтверждением того, что происходит в машине.
+ */
+function rememberStatusObservation(at) {
+  const ts = Number(at) > 0 ? Number(at) : Date.now();
+  relayObservedAt = ts;
+  statusGateStartedAt = 0;
+  safeSet(K.relayObservedAt, String(ts));
+  renderStatusFreshness();
+}
+
+/** После запуска/возврата из фона снова ждём свежий ответ, не доверяя кэшу. */
+function awaitFreshStatusOnResume() {
+  if (!freshnessGateRequired()) return;
+  statusGateStartedAt = Date.now();
+  renderStatusFreshness();
+}
+
+/**
+ * Пока состояние не подтверждено, не показываем старый климат как текущий и
+ * не даём нажать питание/открыть климат. Настройки и меню остаются доступны.
+ */
+function renderStatusFreshness(now = Date.now()) {
+  const gate = $("#stateGate");
+  const main = $(".main");
+  if (!gate) return;
+  const f = currentStatusFreshness(now);
+  const blocked = f.level !== "fresh";
+  gate.hidden = !blocked;
+  document.body.classList.toggle("status-gate", blocked);
+  main?.classList.toggle("status-gate-on", blocked);
+  if (blocked) {
+    const title = $("#stateGateTitle");
+    const text = $("#stateGateText");
+    if (f.level === "checking") {
+      if (title) title.textContent = "Проверяю состояние…";
+      if (text) text.textContent = "Жду свежий статус от машины — управление появится после ответа.";
+    } else {
+      const at = Number(f.observedAt) || Number(relayObservedAt) || Number(climate.updatedAt) || 0;
+      if (title) title.textContent = at ? `Данные от ${statusTimeText(at)}` : "Нет свежих данных";
+      if (text) text.textContent = "Свежий статус не пришёл. Управление временно недоступно, пока машина не ответит.";
+    }
+  }
+
+  const powerBtn = $("#powerBtn");
+  if (powerBtn) {
+    powerBtn.disabled = blocked;
+    powerBtn.title = blocked ? "Жду свежий статус — управление недоступно" : "Включить климат / выключить машину";
+    powerBtn.setAttribute(
+      "aria-label",
+      blocked ? "Жду свежий статус — управление недоступно" : "Питание: включить климат или выключить машину"
+    );
+    if (blocked) powerBtn.setAttribute("aria-disabled", "true");
+    else powerBtn.removeAttribute("aria-disabled");
+  }
+  for (const id of ["climateQuick", "comfortQuick"]) {
+    const btn = $(`#${id}`);
+    if (!btn) continue;
+    btn.disabled = blocked;
+    if (blocked) btn.setAttribute("aria-disabled", "true");
+    else btn.removeAttribute("aria-disabled");
+  }
+}
+
 function updateUI() {
   const s = climate;
   const tint = seatTint();
@@ -7144,6 +7234,7 @@ function updateUI() {
   updateQuickModes();
   if (quickOpen) updateQuick();
   renderBattery();
+  renderStatusFreshness();
 }
 
 function buildSeatLevelButtons(host, kind) {
@@ -7331,11 +7422,35 @@ let carOffAction = "car";
 function openCarOffDialog(action = "car") {
   const dialog = $("#carOffDialog");
   if (!dialog || dialog.open) return false;
+  const start = action === "carStart";
+  if ((start || action === "car") && !currentStatusFreshness().allowsPower) {
+    toast("Жду свежий статус — управление пока недоступно");
+    return false;
+  }
   if (remoteLocked) {
     toast(`🔒 Удалённое управление отключено: ${remoteLockReason || "машина в движении"}`);
     return false;
   }
-  carOffAction = action === "deviceStop" ? "deviceStop" : "car";
+  carOffAction = start ? "carStart" : action === "deviceStop" ? "deviceStop" : "car";
+  dialog.classList.toggle("is-start", start);
+  const title = $("#carOffTitle");
+  const text = $("#carOffText");
+  const confirm = $("#carOffConfirm");
+  if (start) {
+    if (title) title.textContent = "Включить климат?";
+    if (text) {
+      text.textContent =
+        "Машина проснётся и включится климат. Запуск произойдёт только после нажатия «Включить».";
+    }
+    if (confirm) confirm.textContent = "Включить";
+  } else {
+    if (title) title.textContent = "Выключить машину?";
+    if (text) {
+      text.textContent =
+        "Машина и климат выключатся полностью. Нажатие на кнопку питания только открывает это подтверждение — выключение произойдёт после нажатия «Выключить».";
+    }
+    if (confirm) confirm.textContent = "Выключить";
+  }
   if (typeof dialog.showModal === "function") dialog.showModal();
   else dialog.setAttribute("open", "");
   // Фокус по умолчанию — на безопасной «Отмене», а не на подтверждении.
@@ -7348,6 +7463,10 @@ function openCarOffDialog(action = "car") {
  * Само по себе нажатие кнопки питания при включённом климате лишь открывает окно.
  */
 function performCarOff() {
+  if (!currentStatusFreshness().allowsPower) {
+    toast("Жду свежий статус — управление пока недоступно");
+    return;
+  }
   if (remoteLocked) {
     toast(`🔒 Удалённое управление отключено: ${remoteLockReason || "машина в движении"}`);
     return;
@@ -7376,6 +7495,23 @@ function performCarOff() {
   toast("Машина уже выключена");
 }
 
+/** Запуск климата только после подтверждения в диалоге. */
+function performCarOn() {
+  if (!currentStatusFreshness().allowsPower) {
+    toast("Жду свежий статус — управление пока недоступно");
+    return;
+  }
+  if (remoteLocked) {
+    toast(`🔒 Удалённое управление отключено: ${remoteLockReason || "машина в движении"}`);
+    return;
+  }
+  if (climate.power) return;
+  const result = engine.apply("power_on");
+  if (tgRelayEnabled() && !tgRelayConfigProblem()) {
+    toast(result.relayAdded ? "▶️ Команда запуска климата отправлена" : "Команда запуска уже отправлена");
+  }
+}
+
 async function confirmCarOff() {
   const action = carOffAction;
   carOffAction = "car";
@@ -7387,6 +7523,10 @@ async function confirmCarOff() {
   }
   if (action === "deviceStop") {
     await deviceStop();
+    return;
+  }
+  if (action === "carStart") {
+    performCarOn();
     return;
   }
   if (quickOpen === "menu") closeQuick();
@@ -8329,8 +8469,12 @@ function bindEvents() {
   }
 
   $("#powerBtn").addEventListener("click", () => {
+    if (!currentStatusFreshness().allowsPower) {
+      toast("Жду свежий статус — управление пока недоступно");
+      return;
+    }
     if (!climate.power) {
-      engine.apply("power_on");
+      openCarOffDialog("carStart");
       return;
     }
     // Включённый климат — одно нажатие открывает подтверждение выключения
@@ -9101,6 +9245,7 @@ function simulateLoop() {
   setInterval(checkTargetReached, 1000);
   setInterval(pollDeviceStatus, 8000);
   setInterval(relayPollTick, 2000);
+  setInterval(renderStatusFreshness, 5000);
   setInterval(() => {
     if (linkCheckOpen) renderLinkCheck();
   }, 5000);
@@ -9194,6 +9339,7 @@ function boot() {
     $("#tokenInput").placeholder = "Токен сохранён — введите новый, чтобы заменить";
   }
   setRelayLinkPill("idle");
+  renderStatusFreshness();
   maybeShowOnboarding();
 }
 

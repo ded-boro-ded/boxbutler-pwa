@@ -3,11 +3,21 @@
  * SemVer: major.minor.patch.
  * build = major * 10000 + minor * 100 + patch (1.8.0 → 10800).
  */
-export const APP_VERSION = "1.39.8";
-export const BUILD_CODE = 13908;
-export const BUILD_DATE = "2026-12-28";
+export const APP_VERSION = "1.39.9";
+export const BUILD_CODE = 13909;
+export const BUILD_DATE = "2026-12-29";
 
 export const VERSION_HISTORY = [
+  {
+    version: "1.39.9",
+    date: "2026-12-29",
+    title: "BoxButler: свежий статус и подтверждение запуска",
+    changes: [
+      "После запуска и возврата из фона приложение больше не показывает старый климат как текущий: пока не пришёл свежий /status, видно «Проверяю состояние…».",
+      "Если свежего /status нет дольше 90 секунд, показывается «Данные от HH:MM»; кнопка питания и управление климатом временно недоступны.",
+      "Запуск климата теперь, как и выключение, требует подтверждения в отдельном окне.",
+    ],
+  },
   {
     version: "1.39.8",
     date: "2026-12-28",
