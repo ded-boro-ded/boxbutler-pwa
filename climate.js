@@ -268,6 +268,20 @@ export function isCooling(state) {
   return state.target < state.cabin - 0.15;
 }
 
+export function isHeating(state) {
+  return state.target > state.cabin + 0.15;
+}
+
+/**
+ * Направление теплопотока по разнице температуры салона и цели.
+ * "cool" — цель ниже салона, "heat" — выше, "neutral" — в пределах допуска.
+ */
+export function airFlowTone(state) {
+  if (isCooling(state)) return "cool";
+  if (isHeating(state)) return "heat";
+  return "neutral";
+}
+
 export function statusText(state) {
   const lines = [];
   if (state.power) {

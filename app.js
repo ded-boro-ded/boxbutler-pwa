@@ -7,7 +7,7 @@ import {
   applyCommand,
   defaultState,
   fmtTemp,
-  isCooling,
+  airFlowTone,
   quickModeFlags,
   remainingAutoOff,
   stepState,
@@ -6411,10 +6411,10 @@ function seatTint() {
   return { soft: pal.seat, head: pal.seatHead, glow: "transparent", level: 0, mode: null };
 }
 
-function airColor() {
+function airColor(tone = airFlowTone(climate)) {
   const fan = climate.fan / MAX_FAN;
-  if (isCooling(climate)) return mix("#e6f5ff", "#6fb8ff", 0.2 + 0.65 * fan);
-  if (climate.target > climate.cabin + 0.15) return mix("#fff2e2", "#ffb877", 0.2 + 0.65 * fan);
+  if (tone === "cool") return mix("#e6f5ff", "#6fb8ff", 0.2 + 0.65 * fan);
+  if (tone === "heat") return mix("#fff2e2", "#ffb877", 0.2 + 0.65 * fan);
   return mix("#f4f0ff", "#b7a9ff", 0.25 + 0.6 * fan);
 }
 
@@ -7142,13 +7142,15 @@ function updateUI() {
   if (savedClimateNote) savedClimateNote.hidden = s.power;
   syncCabinPhoto();
   const cabin = $("#cabin");
-  cabin.style.setProperty("--air", airColor());
-  airGust.set({ power: s.power, fan: s.fan, mode: s.airflow, color: airColor() });
-  // Только два состояния: обычная синева и красноватый оттенок для нагрева.
+  const airTone = airFlowTone(s);
+  cabin.style.setProperty("--air", airColor(airTone));
+  airGust.set({ power: s.power, fan: s.fan, mode: s.airflow, color: airColor(airTone) });
+  // Цвет визуальных потоков идёт от той же разницы «цель − салон», что и
+  // airColor: цель ниже салона — синие (охлаждение), выше — красноватые (нагрев).
+  // Допуск 0.15 °C не даёт цвету дёргаться на границе цели и салона.
   const airCanvasEl = $("#airCanvas");
   if (airCanvasEl) {
-    const delta = Number(s.target) - Number(s.cabin);
-    airCanvasEl.style.filter = delta > 0.5
+    airCanvasEl.style.filter = airTone === "heat"
       ? "brightness(1.08) contrast(1.02) hue-rotate(150deg) saturate(0.85)"
       : "brightness(1.08) contrast(1.02) saturate(1.08)";
   }
