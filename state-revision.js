@@ -62,3 +62,17 @@ export function createStatusSettleGate(settleMs, { perCommandMs = 0, maxExtraMs 
     },
   };
 }
+
+/**
+ * Подходит ли /status-ответ к ожидающему запросу. Ответ не может быть старше
+ * запроса; дата Telegram округляет время до секунды, поэтому даём запас 5 с.
+ * Нужно после возврата из фона, когда старый pending сбрасывается и уходит
+ * новый запрос: запоздавший ответ на старый запрос не должен съесть новый.
+ */
+export const STATUS_REPLY_SKEW_MS = 5000;
+export function statusReplyMatchesRequest(observedAt, requestAt, skewMs = STATUS_REPLY_SKEW_MS) {
+  const observed = Number(observedAt);
+  const request = Number(requestAt);
+  if (!(observed > 0) || !(request > 0)) return false;
+  return observed + Math.max(0, Number(skewMs) || 0) >= request;
+}

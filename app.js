@@ -52,7 +52,7 @@ import {
   withBotMention,
 } from "./tgrelay.js";
 import { RelayOutbox, RelayStatusRetry, isTransientStatusError } from "./relay-queue.js";
-import { createLocalRevision, createStatusSettleGate } from "./state-revision.js";
+import { createLocalRevision, createStatusSettleGate, statusReplyMatchesRequest } from "./state-revision.js";
 import { statusFreshness } from "./status-freshness.js";
 import { BOT_LOG_LIMIT, appendBotLog, formatBotLogTime, parseBotLog } from "./bot-log.js";
 import { CARS, buildCabin, getCar, getPalette } from "./cars.js";
@@ -732,6 +732,10 @@ document.addEventListener("visibilitychange", () => {
     if (!relayScreenSending) relayScreenRequested = false;
   } else {
     relayStatusLastRequestAt = 0;
+    // Старый /status мог остаться pending до фона. Не ждём его 25-секундного
+    // таймаута: после возврата нужен новый запрос сразу. Поздний старый ответ
+    // отсеется по времени запроса (statusReplyMatchesRequest).
+    void clearRelayStatusRequests();
     awaitFreshStatusOnResume();
     relayRequestTripsOnOpen();
     if (!relayScreenSending) relayScreenRequested = false;
@@ -747,6 +751,7 @@ window.addEventListener("pageshow", (event) => {
   // Возврат из кэша страниц (bfcache) тоже считается возвратом в приложение.
   if (!event.persisted) return;
   relayStatusLastRequestAt = 0;
+  void clearRelayStatusRequests();
   awaitFreshStatusOnResume();
   relayRequestTripsOnOpen();
   if (!relayScreenSending) relayScreenRequested = false;
@@ -4006,7 +4011,10 @@ async function relayMaybeRequestStatus({ force = false } = {}) {
   relayCommandBurst = 0;
   relayStatusRequestIds.push({
     id: Number.isFinite(messageId) && messageId > 0 ? messageId : 0,
-    at: Date.now(),
+    // Время начала отправки, а не получения ответа API: сообщение модуля
+    // может прийти раньше, чем вернётся HTTP-ответ Telegram. Иначе на медленной
+    // сети собственный свежий /status отсеивался бы как «старый».
+    at: now,
     revision: requestRevision,
   });
   renderLinkCheck();
@@ -4353,8 +4361,15 @@ async function relayPollUpdatesOnce() {
       relayStatusLastRequestAt = 0;
       continue;
     }
-    const statusRequest = relayStatusRequestIds[0] || null;
-    const statusRevision = statusRequest ? statusRequest.revision : undefined;
+    const statusRequest =
+      relayStatusRequestIds.find((item) => statusReplyMatchesRequest(observedAt, item.at)) || null;
+    if (!statusRequest) {
+      // Запоздавший ответ на сброшенный запрос после фона: удаляем сообщение,
+      // но не трогаем новый pending и не применяем старое состояние.
+      await deleteRelayServiceMessage(msg.message_id);
+      continue;
+    }
+    const statusRevision = statusRequest.revision;
     if (status.kind === "status") {
       climateRevision.applyIfFresh(
         statusRevision,
@@ -4394,8 +4409,10 @@ async function relayPollTick({ forceStatus = false } = {}) {
   let statusRequest = { sent: false, reason: "not-run" };
   try {
     await relayPollUpdatesOnce();
-    await relayMaybeRequestScreen();
+    // Сначала статус: именно его ждёт гейт свежести. /screen может занять
+    // отдельную сетевую отправку и раньше задерживал первый /status на старте/возврате.
     statusRequest = await relayMaybeRequestStatus({ force: forceStatus });
+    await relayMaybeRequestScreen();
     await relayMaybeRequestFirmware();
     await relayMaybeRequestTemp();
     await relayMaybeRequestTrips();
